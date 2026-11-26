@@ -1,368 +1,556 @@
-import React, { useState, useEffect } from "react";
-
-import { useFirebase, app } from "../context/Firebase";
-import { getFirestore, collection, getDocs, addDoc, serverTimestamp } from "firebase/firestore";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import Logo2 from "../pictures/Logo2.png";
+import {
+  CheckCircle2,
+  MessageSquarePlus,
+  Pencil,
+  Plus,
+  Star,
+  Trash2,
+  Users,
+  X,
+} from "lucide-react";
+import Navbar, { AppFooter } from "./layout/Navbar";
+import { useFirebase } from "../context/Firebase";
+import {
+  addReview,
+  deleteTeacher,
+  subscribeTeachers,
+  updateTeacher,
+} from "../services/db";
+import { initials } from "../lib/format";
+import {
+  EmptyState,
+  PageHeader,
+  Spinner,
+  StatusPill,
+  cn,
+} from "./ui/Primitives";
 
-const firestore = getFirestore(app);
+const CATEGORIES = {
+  doubt: "Doubt solving",
+  example: "Example quality",
+  topic: "Topic coverage",
+  interaction: "Class interaction",
+};
+
+const initialRatings = { doubt: 0, example: 0, topic: 0, interaction: 0 };
 
 const Feedback = ({ userRole }) => {
-  const [teachers, setTeachers] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const { isUserLoggedIn, currentUser, loginWithGoogle, addTeacher } = useFirebase(); // Added addTeacher
-
-  // Fetch Teachers
-  const fetchTeachers = async () => {
-    try {
-      const querySnapshot = await getDocs(collection(firestore, "teachers"));
-      const teachersData = querySnapshot.docs.map((doc) => {
-        const data = doc.data();
-        return {
-          id: doc.id,
-          ...data,
-          subject: Array.isArray(data.topics) ? data.topics.join(", ") : (data.subject || "General"),
-          authenticity: data.authenticity || Math.floor(Math.random() * 15) + 80,
-          bias: data.bias || Math.floor(Math.random() * 15) + 5,
-        };
-      });
-      setTeachers(teachersData);
-    } catch (error) {
-      console.error("Error fetching teachers: ", error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchTeachers();
-  }, []);
-
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
   const navigate = useNavigate();
+  const { isUserLoggedIn, currentUser, addTeacher } = useFirebase();
 
-  // Modal & Form States
-  const [showModal, setShowModal] = useState(false);
-  const [showAddTeacherModal, setShowAddTeacherModal] = useState(false); // Admin only
+  const [teachers, setTeachers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
   const [selectedTeacher, setSelectedTeacher] = useState(null);
-
-  // Feedback States
+  const [ratings, setRatings] = useState(initialRatings);
   const [feedbackText, setFeedbackText] = useState("");
-  const [ratings, setRatings] = useState({ doubt: 0, example: 0, topic: 0, interaction: 0 });
   const [classGrade, setClassGrade] = useState("");
   const [section, setSection] = useState("");
+  const [formError, setFormError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [success, setSuccess] = useState("");
 
-  // Add Teacher States
+  const [showAddTeacher, setShowAddTeacher] = useState(false);
   const [newTeacherName, setNewTeacherName] = useState("");
   const [newTeacherSubject, setNewTeacherSubject] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [editingTeacher, setEditingTeacher] = useState(null);
+  const [editName, setEditName] = useState("");
+  const [editSubject, setEditSubject] = useState("");
+  const [editing, setEditing] = useState(false);
 
-  const toggleMenu = () => setIsMenuOpen(!isMenuOpen);
+  useEffect(() => {
+    const unsubscribe = subscribeTeachers(
+      (data) => {
+        setTeachers(data);
+        setLoading(false);
+      },
+      (err) => {
+        console.error("Teacher subscription failed:", err);
+        setError("Could not load instructors. Check the API/database connection.");
+        setLoading(false);
+      }
+    );
+    return () => unsubscribe();
+  }, []);
 
-  const handleNavigation = (path) => {
-    navigate(path);
-    if (isMenuOpen) setIsMenuOpen(false);
-  };
-
-  const openModal = (teacher) => {
-    if (!isUserLoggedIn) {
-      loginWithGoogle();
-      return;
-    }
+  const openFeedback = (teacher) => {
     setSelectedTeacher(teacher);
-    setShowModal(true);
+    setRatings(initialRatings);
+    setFeedbackText("");
+    setClassGrade("");
+    setSection("");
+    setFormError("");
+    setSuccess("");
   };
 
-  const handleSubmit = async () => {
-    if (!classGrade || !section) {
-      alert("Please enter Class and Section.");
-      return;
-    }
+  const closeFeedback = () => setSelectedTeacher(null);
 
-    if (feedbackText.trim() === "") { alert("Please enter feedback text."); return; }
+  const openEditTeacher = (teacher) => {
+    setEditingTeacher(teacher);
+    setEditName(teacher.name || "");
+    setEditSubject(teacher.subject || "");
+  };
 
-    const { doubt, example, topic, interaction } = ratings;
-    if (doubt === 0 || example === 0 || topic === 0 || interaction === 0) {
-      alert("Please rate all categories.");
-      return;
-    }
-
-    const avgRating = (doubt + example + topic + interaction) / 4;
-
+  const handleUpdateTeacher = async () => {
+    if (!editName.trim()) return;
+    setEditing(true);
     try {
-      const feedbackRef = collection(firestore, "teachers", selectedTeacher.id, "feedbacks");
-      await addDoc(feedbackRef, {
-        rating: avgRating,
-        ratings: ratings,
-        feedback: feedbackText,
+      await updateTeacher(editingTeacher.id, {
+        name: editName.trim(),
+        subject: editSubject.trim() || "General",
+      });
+      setEditingTeacher(null);
+    } catch (err) {
+      setError(err.message || "Could not update the instructor.");
+    } finally {
+      setEditing(false);
+    }
+  };
+
+  const handleDeleteTeacher = async (teacher) => {
+    const confirmed = window.confirm(
+      `Delete ${teacher.name}? All reviews and reports for this instructor will also be deleted.`
+    );
+    if (!confirmed) return;
+    try {
+      await deleteTeacher(teacher.id);
+    } catch (err) {
+      setError(err.message || "Could not delete the instructor.");
+    }
+  };
+
+  const submitFeedback = async () => {
+    setFormError("");
+    if (!isUserLoggedIn) {
+      setFormError("Please sign in before sharing feedback.");
+      return;
+    }
+    if (feedbackText.trim().length < 5) {
+      setFormError("Please write a short comment.");
+      return;
+    }
+    if (Object.values(ratings).some((value) => value === 0)) {
+      setFormError("Please rate every category.");
+      return;
+    }
+
+    const average = Object.values(ratings).reduce((sum, value) => sum + value, 0) / 4;
+    setSubmitting(true);
+    try {
+      await addReview(selectedTeacher.id, {
+        rating: average,
+        feedback: feedbackText.trim(),
+        classGrade: classGrade || undefined,
+        section: section || undefined,
         user: currentUser?.displayName || "Anonymous",
         userEmail: currentUser?.email || "No Email",
         userPhoto: currentUser?.photoURL || null,
-        timestamp: serverTimestamp()
       });
-
+      setSuccess("Feedback submitted. Thank you!");
       setFeedbackText("");
-      setRatings({ doubt: 0, example: 0, topic: 0, interaction: 0 });
-      alert("Feedback Submitted!");
-      setShowModal(false);
-    } catch (e) {
-      console.error(e);
-      alert("Error submitting feedback");
+      setRatings(initialRatings);
+      setClassGrade("");
+      setSection("");
+    } catch (err) {
+      console.error(err);
+      setFormError("Could not submit feedback. Please try again.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleAddTeacher = async () => {
     if (!newTeacherName.trim()) return;
+    setAdding(true);
     try {
-      await addTeacher({
-        name: newTeacherName,
-        subject: newTeacherSubject,
-        topics: [newTeacherSubject]
-      });
-      alert("Teacher Added Successfully!");
+      await addTeacher({ name: newTeacherName, subject: newTeacherSubject || "General" });
       setNewTeacherName("");
       setNewTeacherSubject("");
-      setShowAddTeacherModal(false);
-      fetchTeachers(); // Refresh list
-    } catch (error) {
-      console.error(error);
-      alert("Failed to add teacher");
+      setShowAddTeacher(false);
+    } catch (err) {
+      console.error(err);
+      setError("Could not add the instructor. Please try again.");
+    } finally {
+      setAdding(false);
     }
-  };
-
-  const computeRatingDisplay = (rating) => {
-    if (rating == null) return "N/A";
-    if (Array.isArray(rating)) {
-      if (rating.length === 0) return "N/A";
-      const sum = rating.reduce((a, b) => a + b, 0);
-      return (sum / rating.length).toFixed(1);
-    }
-    if (typeof rating === "number") return Number.isFinite(rating) ? rating.toFixed(1) : "N/A";
-    if (typeof rating === "string") return rating;
-    return "N/A";
   };
 
   return (
-    <div className="min-h-screen bg-black text-white relative overflow-hidden">
-      {/* Background Glow */}
-      <div className="absolute top-[-150px] right-[-50px] w-[350px] h-[350px] bg-[#24cfa6] rounded-full blur-[160px] opacity-70"></div>
-      <div className="absolute bottom-[-150px] left-[-150px] w-[350px] h-[350px] bg-[#24cfa6] rounded-full blur-[160px] opacity-70"></div>
+    <div className="page page-glow">
+      <Navbar userRole={userRole} />
+      <main className="container-page pb-16">
+        <PageHeader
+          eyebrow="Feedback portal"
+          title="Help instructors improve"
+          description="Share specific, constructive feedback after class. Reviews feed directly into each instructor's insight dashboard."
+          actions={
+            userRole === "admin" ? (
+              <button type="button" onClick={() => setShowAddTeacher(true)} className="btn btn-primary">
+                <Plus className="h-4 w-4" /> Add instructor
+              </button>
+            ) : null
+          }
+        />
 
-      {/* NAVBAR */}
-      <nav className="fixed top-0 left-0 w-full flex bg-transparent justify-between text-white z-20">
-        <div className="left flex flex-row items-center p-2 sm:p-0">
-          <img className="w-14 h-14 sm:w-16 sm:h-16 ms-4 mt-4 sm:ms-20 object-cover scale-180 origin-center" src={Logo2} alt="Logo" />
-          <div className="name mt-0 sm:mt-7 mx-2 sm:mx-5 text-base sm:text-lg font-medium">Parikshak AI</div>
-        </div>
+        {error ? (
+          <p className="mb-6 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+            {error}
+          </p>
+        ) : null}
 
-        {/* Desktop Navigation */}
-        <div className="right hidden sm:flex flex-row justify-around items-center">
-          <span className="mx-6 cursor-pointer" onClick={() => handleNavigation("/")}>Home</span>
-
-          {/* Student/Admin see Insights */}
-          <span onClick={() => handleNavigation("/insights")} className="mx-6 cursor-pointer">Insights</span>
-
-          <span onClick={() => handleNavigation('/textanalysis')} className="mx-6 cursor-pointer">Upload & Analyse</span>
-          <span onClick={() => handleNavigation("/live")} className="mx-6 cursor-pointer">Live Monitor</span>
-          <span onClick={() => handleNavigation("/feedback")} className="mx-6 cursor-pointer text-[#24cfa6] font-bold">Feedback</span>
-
-          {isUserLoggedIn ? (
-            <img
-              src={currentUser?.photoURL || "/fallback-avatar.png"}
-              alt="User Profile"
-              className="mx-10 w-10 h-10 rounded-full border border-white cursor-pointer"
-              onClick={() => handleNavigation("/profile")}
-            />
-          ) : (
-            <button className="mx-10 bg-[#24cfa6] h-9 w-28 rounded text-black font-medium" onClick={() => handleNavigation("/login")}>
-              Sign In
-            </button>
-          )}
-        </div>
-
-        {/* Mobile Menu Button */}
-        <div className="flex items-center sm:hidden me-4">
-          <button className="text-white text-2xl focus:outline-none" onClick={toggleMenu}>
-            {isMenuOpen ? "✕" : "☰"}
-          </button>
-        </div>
-      </nav>
-
-      {/* Mobile Menu Dropdown */}
-      <div className={`fixed top-16 left-0 w-full bg-black/95 backdrop-blur-sm z-10 sm:hidden transition-all duration-300 ease-in-out ${isMenuOpen ? 'max-h-[500px] opacity-100' : 'max-h-0 opacity-0 overflow-hidden'}`}>
-        <div className="flex flex-col items-center py-4 space-y-3">
-          <span onClick={() => handleNavigation("/")} className="w-full text-center py-2 hover:bg-[#24cfa6]/20 cursor-pointer text-lg">Home</span>
-          <span onClick={() => handleNavigation("/insights")} className="w-full text-center py-2 hover:bg-[#24cfa6]/20 cursor-pointer text-lg">Insights</span>
-          <span onClick={() => handleNavigation('/textanalysis')} className="w-full text-center py-2 hover:bg-[#24cfa6]/20 cursor-pointer text-lg">Upload & Analyse</span>
-          <span onClick={() => handleNavigation("/live")} className="w-full text-center py-2 hover:bg-[#24cfa6]/20 cursor-pointer text-lg">Live Monitor</span>
-          <span onClick={() => handleNavigation("/feedback")} className="w-full text-center py-2 hover:bg-[#24cfa6]/20 cursor-pointer text-lg">Feedback</span>
-        </div>
-      </div>
-
-      {/* HEADER */}
-      <div className="pt-32 pb-10 text-center relative z-10">
-        <h1 className="text-4xl font-semibold mb-4 tracking-wide">Feedback Portal</h1>
-        <p className="text-gray-300 text-lg max-w-2xl mx-auto px-4">
-          Share your experience to help educators improve.
-        </p>
-
-        {/* ADMIN ACTION: ADD TEACHER */}
-        {userRole === 'admin' && (
-          <div className="mt-8">
-            <button
-              onClick={() => setShowAddTeacherModal(true)}
-              className="px-6 py-2 bg-slate-800 border border-[#24cfa6] text-[#24cfa6] rounded-full hover:bg-[#24cfa6] hover:text-black transition-all"
-            >
-              + Add New Teacher (Admin)
-            </button>
+        {loading ? (
+          <div className="mt-16 flex items-center justify-center gap-3 text-sm text-slate-500 dark:text-slate-400">
+            <Spinner className="h-5 w-5" /> Loading instructors…
           </div>
-        )}
-      </div>
-
-      {/* TEACHER GRID */}
-      <div className="px-10 pb-20 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8 relative z-10">
-        {!isLoading && teachers.length === 0 && (
-          <div className="col-span-full text-center py-10">
-            <h3 className="text-2xl font-bold text-gray-500 mb-2">No Instructors Found</h3>
-            <p className="text-gray-400">Admin needs to add instructors.</p>
-          </div>
-        )}
-
-        {teachers.map((t, idx) => (
-          <div key={idx} className="bg-white/5 border border-white/10 p-6 backdrop-blur-md rounded-2xl shadow-lg hover:shadow-[#24cfa6]/30 hover:border-[#24cfa6] transition transform hover:-translate-y-2">
-            <h2 className="text-xl font-semibold">{t.name}</h2>
-            <p className="text-gray-400 mb-4">{t.subject}</p>
-            <div className="flex justify-between text-sm mb-4">
-              <span>Rating: <span className="text-yellow-400">{computeRatingDisplay(t.rating)}</span></span>
-              <span>Authenticity: <span className="text-[#24cfa6]">{t.authenticity}%</span></span>
-            </div>
-
-            <div className="flex flex-col gap-3 mt-3">
-              <div className="flex gap-2">
-                <button onClick={() => navigate(`/feedback/${t.name}`)} className="flex-1 py-2 bg-[#1e293b] hover:bg-[#243447] rounded-lg font-medium text-sm">View Stats</button>
-                <button onClick={() => openModal(t)} className="flex-1 py-2 bg-[#24cfa6] hover:bg-[#1ba988] rounded-lg text-black font-semibold text-sm">Feedback +</button>
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* FEEDBACK MODAL */}
-      {showModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex justify-center items-center z-50 p-4">
-          <div className="bg-[#111] p-6 rounded-2xl border border-white/20 w-full max-w-md shadow-2xl">
-            <h2 className="text-xl font-semibold mb-4">
-              Rate <span className="text-[#24cfa6]">{selectedTeacher.name}</span>
-            </h2>
-
-            {/* Class & Section Inputs */}
-            <div className="flex gap-4 mb-4">
-              <input
-                type="text"
-                placeholder="Class (e.g. 10)"
-                value={classGrade}
-                onChange={(e) => setClassGrade(e.target.value)}
-                className="w-1/2 p-2 rounded-lg bg-black/40 border border-white/10 text-white placeholder-gray-500 focus:border-[#24cfa6] outline-none"
-              />
-              <input
-                type="text"
-                placeholder="Section (e.g. B)"
-                value={section}
-                onChange={(e) => setSection(e.target.value)}
-                className="w-1/2 p-2 rounded-lg bg-black/40 border border-white/10 text-white placeholder-gray-500 focus:border-[#24cfa6] outline-none"
-              />
-            </div>
-
-            <div className="space-y-4">
-              <textarea
-                value={feedbackText}
-                onChange={(e) => setFeedbackText(e.target.value)}
-                placeholder="How was your experience with this teacher?"
-                className="w-full h-28 p-3 rounded-lg bg-black/40 border border-white/10 focus:border-[#24cfa6] outline-none"
-              />
-              <div>
-                <div className="space-y-4">
-                  {Object.keys(ratings).map((key) => (
-                    <div key={key}>
-                      <label className="text-xs text-gray-400 uppercase tracking-widest block mb-1">
-                        {key === 'doubt' ? 'Doubt Solving' :
-                          key === 'example' ? 'Example Quality' :
-                            key === 'topic' ? 'Topic Coverage' : 'Class Interaction'}
-                      </label>
-                      <div className="flex gap-1">
-                        {[1, 2, 3, 4, 5].map((star) => (
-                          <button
-                            key={star}
-                            onClick={() => setRatings({ ...ratings, [key]: star })}
-                            className={`text-2xl transition-colors ${ratings[key] >= star ? "text-yellow-400" : "text-gray-600"}`}
-                          >
-                            ★
-                          </button>
-                        ))}
-                      </div>
+        ) : teachers.length === 0 ? (
+          <EmptyState
+            icon={Users}
+            title="No instructors yet"
+            description="An admin can add the first instructor profile from this page."
+            action={
+              userRole === "admin" ? (
+                <button type="button" onClick={() => setShowAddTeacher(true)} className="btn btn-primary">
+                  <Plus className="h-4 w-4" /> Add instructor
+                </button>
+              ) : null
+            }
+          />
+        ) : (
+          <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+            {teachers.map((teacher) => {
+              const topics = Array.isArray(teacher.topics) ? teacher.topics : [];
+              return (
+                <article
+                  key={teacher.id}
+                  className="card flex flex-col p-5 transition duration-300 hover:-translate-y-1 hover:border-teal-300 hover:shadow-md dark:hover:border-teal-500/40"
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-sm font-bold text-white dark:bg-white dark:text-slate-900">
+                      {initials(teacher.name)}
                     </div>
-                  ))}
+                    <div className="min-w-0 flex-1">
+                      <h2 className="truncate text-base font-bold text-slate-900 dark:text-white">
+                        {teacher.name}
+                      </h2>
+                      <p className="text-sm text-slate-500 dark:text-slate-400">
+                        {teacher.subject || "General"}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 rounded-lg bg-amber-50 px-2 py-1 text-xs font-bold text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
+                      <Star className="h-3.5 w-3.5 fill-current" />
+                      {Number(teacher.rating) ? Number(teacher.rating).toFixed(1) : "New"}
+                    </div>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap gap-1.5">
+                    {topics.slice(0, 3).map((topic, index) => (
+                      <span
+                        key={`${teacher.id}-${topic}-${index}`}
+                        className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                      >
+                        {topic}
+                      </span>
+                    ))}
+                  </div>
+
+                  <div className="mt-4 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                    <span>{Number(teacher.ratingCount) || 0} reviews</span>
+                    <span className="flex items-center gap-1 text-teal-700 dark:text-teal-300">
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Authenticity {teacher.authenticity || 90}%
+                    </span>
+                  </div>
+
+                  <div className="mt-5 grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/insights?teacher=${teacher.id}`)}
+                      className="btn btn-secondary py-2.5"
+                    >
+                      View stats
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openFeedback(teacher)}
+                      className="btn btn-primary py-2.5"
+                    >
+                      <MessageSquarePlus className="h-4 w-4" /> Feedback
+                    </button>
+                  </div>
+
+                  {userRole === "admin" ? (
+                    <div className="mt-2 grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openEditTeacher(teacher)}
+                        className="btn btn-ghost py-2 text-xs"
+                      >
+                        <Pencil className="h-3.5 w-3.5" /> Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteTeacher(teacher)}
+                        className="btn btn-ghost py-2 text-xs text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-500/10"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Delete
+                      </button>
+                    </div>
+                  ) : null}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </main>
+
+      {selectedTeacher ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
+          <div className="card max-h-[92vh] w-full max-w-xl overflow-y-auto">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 p-5 dark:border-slate-800">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                  Rate {selectedTeacher.name}
+                </h2>
+                <p className="text-sm text-slate-500 dark:text-slate-400">
+                  {selectedTeacher.subject || "General"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeFeedback}
+                aria-label="Close"
+                className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4 p-5">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="class-grade" className="label">
+                    Class
+                  </label>
+                  <input
+                    id="class-grade"
+                    value={classGrade}
+                    onChange={(event) => setClassGrade(event.target.value)}
+                    placeholder="e.g. 10"
+                    className="input"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="class-section" className="label">
+                    Section
+                  </label>
+                  <input
+                    id="class-section"
+                    value={section}
+                    onChange={(event) => setSection(event.target.value)}
+                    placeholder="e.g. B"
+                    className="input"
+                  />
                 </div>
               </div>
-            </div>
 
-            <div className="flex justify-end gap-3 mt-6">
-              <button onClick={() => setShowModal(false)} className="px-5 py-2 text-gray-400 hover:text-white transition-colors">Cancel</button>
-              <button onClick={handleSubmit} className="px-8 py-2 bg-[#24cfa6] rounded-lg text-black font-bold hover:scale-105 transition-transform">
-                Submit Feedback
-              </button>
+              <div>
+                <label htmlFor="feedback-text" className="label">
+                  Your experience
+                </label>
+                <textarea
+                  id="feedback-text"
+                  value={feedbackText}
+                  onChange={(event) => setFeedbackText(event.target.value)}
+                  placeholder="How was the explanation, pace and interaction?"
+                  className="textarea h-24"
+                />
+              </div>
+
+              <div className="space-y-3">
+                {Object.entries(CATEGORIES).map(([key, label]) => (
+                  <div key={key} className="flex items-center justify-between gap-3">
+                    <span className="text-sm font-medium text-slate-700 dark:text-slate-300">{label}</span>
+                    <div className="flex items-center gap-1">
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <button
+                          key={star}
+                          type="button"
+                          onClick={() => setRatings((current) => ({ ...current, [key]: star }))}
+                          className={cn(
+                            "text-xl transition hover:scale-110",
+                            ratings[key] >= star
+                              ? "text-amber-500"
+                              : "text-slate-300 dark:text-slate-700"
+                          )}
+                          aria-label={`${label}: ${star}`}
+                        >
+                          ★
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {formError ? (
+                <p className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+                  {formError}
+                </p>
+              ) : null}
+              {success ? (
+                <p className="rounded-xl border border-teal-200 bg-teal-50 px-4 py-2.5 text-sm text-teal-800 dark:border-teal-500/30 dark:bg-teal-500/10 dark:text-teal-300">
+                  {success}
+                </p>
+              ) : null}
+
+              <div className="flex items-center justify-end gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+                <button type="button" onClick={closeFeedback} className="btn btn-ghost">
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={submitFeedback}
+                  disabled={submitting}
+                  className="btn btn-primary"
+                >
+                  {submitting ? <Spinner /> : <MessageSquarePlus className="h-4 w-4" />} Submit feedback
+                </button>
+              </div>
             </div>
           </div>
         </div>
-      )}
+      ) : null}
 
-      {/* ADMIN ADD TEACHER MODAL */}
-      {showAddTeacherModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex justify-center items-center z-50 p-4">
-          <div className="bg-[#111] p-6 rounded-2xl border border-white/20 w-full max-w-md shadow-2xl">
-            <h2 className="text-xl font-semibold mb-6 text-[#24cfa6]">Add New Teacher Profile</h2>
-
-            <div className="space-y-4">
+      {showAddTeacher ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
+          <div className="card w-full max-w-md">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 p-5 dark:border-slate-800">
               <div>
-                <label className="block text-gray-400 mb-1 text-sm">Teacher Name</label>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">Add instructor</h2>
+                <p className="text-sm text-slate-500 dark:text-slate-400">
+                  Create a profile for evaluation and feedback.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddTeacher(false)}
+                aria-label="Close"
+                className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="space-y-4 p-5">
+              <div>
+                <label htmlFor="teacher-name" className="label">
+                  Instructor name
+                </label>
                 <input
-                  type="text"
+                  id="teacher-name"
                   value={newTeacherName}
-                  onChange={(e) => setNewTeacherName(e.target.value)}
-                  className="w-full p-2 rounded-lg bg-black/40 border border-white/10 text-white focus:border-[#24cfa6] outline-none"
-                  placeholder="e.g. Dr. Smith"
+                  onChange={(event) => setNewTeacherName(event.target.value)}
+                  placeholder="e.g. Dr. Meera Iyer"
+                  className="input"
                 />
               </div>
-
               <div>
-                <label className="block text-gray-400 mb-1 text-sm">Subject/Specialization</label>
+                <label htmlFor="teacher-subject" className="label">
+                  Subject or specialisation
+                </label>
                 <input
-                  type="text"
+                  id="teacher-subject"
                   value={newTeacherSubject}
-                  onChange={(e) => setNewTeacherSubject(e.target.value)}
-                  className="w-full p-2 rounded-lg bg-black/40 border border-white/10 text-white focus:border-[#24cfa6] outline-none"
-                  placeholder="e.g. Physics"
+                  onChange={(event) => setNewTeacherSubject(event.target.value)}
+                  placeholder="e.g. Mathematics"
+                  className="input"
                 />
               </div>
-            </div>
-
-            <div className="flex justify-end gap-3 mt-8">
-              <button
-                onClick={() => setShowAddTeacherModal(false)}
-                className="px-5 py-2 text-gray-400 hover:text-white transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleAddTeacher}
-                className="px-6 py-2 bg-[#24cfa6] rounded-lg text-black font-bold hover:bg-[#1fa082]"
-              >
-                Create Profile
-              </button>
+              <div className="flex items-center justify-end gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+                <button type="button" onClick={() => setShowAddTeacher(false)} className="btn btn-ghost">
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAddTeacher}
+                  disabled={adding || !newTeacherName.trim()}
+                  className="btn btn-primary"
+                >
+                  {adding ? <Spinner /> : <Plus className="h-4 w-4" />} Create profile
+                </button>
+              </div>
             </div>
           </div>
         </div>
-      )}
+      ) : null}
 
+      {editingTeacher ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
+          <div className="card w-full max-w-md">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 p-5 dark:border-slate-800">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">Edit instructor</h2>
+                <p className="text-sm text-slate-500 dark:text-slate-400">
+                  Update the instructor profile shown across the app.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingTeacher(null)}
+                aria-label="Close"
+                className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="space-y-4 p-5">
+              <div>
+                <label htmlFor="edit-teacher-name" className="label">
+                  Instructor name
+                </label>
+                <input
+                  id="edit-teacher-name"
+                  value={editName}
+                  onChange={(event) => setEditName(event.target.value)}
+                  className="input"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-teacher-subject" className="label">
+                  Subject or specialisation
+                </label>
+                <input
+                  id="edit-teacher-subject"
+                  value={editSubject}
+                  onChange={(event) => setEditSubject(event.target.value)}
+                  className="input"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setEditingTeacher(null)}
+                  className="btn btn-ghost"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleUpdateTeacher}
+                  disabled={editing || !editName.trim()}
+                  className="btn btn-primary"
+                >
+                  {editing ? <Spinner /> : <Pencil className="h-4 w-4" />} Save changes
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      <AppFooter />
     </div>
   );
 };

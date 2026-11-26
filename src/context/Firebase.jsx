@@ -1,125 +1,209 @@
-// src/context/Firebase.js
-import { initializeApp } from "firebase/app";
-import { createContext, useContext, useState, useEffect } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
-  getAuth,
   createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
   GoogleAuthProvider,
-  signInWithPopup,
   onAuthStateChanged,
-  signInAnonymously
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
 } from "firebase/auth";
-import { getFirestore, collection, query, where, getDocs, addDoc } from "firebase/firestore";
+import { auth, isFirebaseEnabled } from "../lib/firebase";
+import { backendApi, isBackendEnabled } from "../lib/api";
+import { addTeacher as addTeacherRecord } from "../services/db";
 
 const FirebaseContext = createContext(null);
-export const useFirebase = () => useContext(FirebaseContext);
+const DEMO_USER_KEY = "parikshak.demoUser";
 
-const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID,
-  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID
+const authProvider = isBackendEnabled ? "backend" : isFirebaseEnabled ? "firebase" : "demo";
+
+const readDemoUser = () => {
+  try {
+    const raw = window.localStorage.getItem(DEMO_USER_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
 };
 
-const firebaseApp = initializeApp(firebaseConfig);
-const firebaseAuth = getAuth(firebaseApp);
-export { firebaseApp as app };
+const persistDemoUser = (user) => {
+  if (user) window.localStorage.setItem(DEMO_USER_KEY, JSON.stringify(user));
+  else window.localStorage.removeItem(DEMO_USER_KEY);
+};
 
-export const FirebaseProvider = ({ children = null }) => {
-  const [isUserLoggedIn, setIsUserLoggedIn] = useState(false);
-  const [currentUser, setCurrentUser] = useState(null);
+const buildDemoUser = (email, displayName, role = "student") => {
+  const name = displayName || email.split("@")[0].replace(/[._-]+/g, " ");
+  let hash = 0;
+  for (let index = 0; index < email.length; index += 1) {
+    hash = (hash * 31 + email.charCodeAt(index)) | 0;
+  }
+  return {
+    uid: `demo-${Math.abs(hash).toString(36)}`,
+    email,
+    displayName: name.replace(/\b\w/g, (letter) => letter.toUpperCase()),
+    role,
+    photoURL: null,
+    demo: true,
+  };
+};
+
+export const FirebaseProvider = ({ children }) => {
+  const [demoUser, setDemoUser] = useState(readDemoUser);
+  const [firebaseUser, setFirebaseUser] = useState(null);
+  const [backendUser, setBackendUser] = useState(null);
+  const [authReady, setAuthReady] = useState(!isFirebaseEnabled && !isBackendEnabled);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(firebaseAuth, async (user) => {
-      // Only set state if we haven't manually set a teacher (role check could be improved)
-      // For now, simple check: if we have a user and it's NOT anonymous (unless we want anon sessions to persist?)
-      // Actually, for this fix, we WANT auth usage.
+    if (!isBackendEnabled) return undefined;
+    let cancelled = false;
 
-      // If we manually logged in a teacher, 'currentUser' might have extra fields like 'role'.
-      // Firebase 'user' object is standard.
-      // We'll trust the Standard Auth flow for now, but preserve manual teacher overrides if needed.
+    backendApi
+      .me()
+      .then((data) => {
+        if (!cancelled) setBackendUser(data?.user || null);
+      })
+      .catch((error) => {
+        console.warn("Backend session check failed:", error?.message);
+      })
+      .finally(() => {
+        if (!cancelled) setAuthReady(true);
+      });
 
-      if (user) {
-        setIsUserLoggedIn(true);
-        // If it's a standard auth user, set it. 
-        // If it's an anonymous user used for Teacher access, we might want to keep the "Teacher Profile" as current user.
-        // This logic is tricky mixing local Teacher state + Auth state.
-        // To be safe: We only sync if we don't have a specific "Teacher" role executing.
-        setCurrentUser(prev => (prev?.role === 'teacher' ? prev : user));
-      } else {
-        // AUTO-LOGIN GUEST (Student)
-        // If no user is logged in, sign in anonymously to give "Read Access" to DB
-        console.log("No user found, signing in anonymously as Guest...");
-        try {
-          await signInAnonymously(firebaseAuth);
-          // State will update on next onAuthStateChanged trigger
-        } catch (error) {
-          console.error("Anonymous Auth Failed:", error);
-          setIsUserLoggedIn(false);
-          setCurrentUser(null);
-        }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isBackendEnabled) return undefined;
+    if (!isFirebaseEnabled || !auth) return undefined;
+
+    const unsubscribe = onAuthStateChanged(
+      auth,
+      (user) => {
+        setFirebaseUser(user);
+        setAuthReady(true);
+      },
+      (error) => {
+        console.warn("Firebase auth unavailable:", error?.message);
+        setAuthReady(true);
       }
-    });
+    );
 
     return () => unsubscribe();
   }, []);
 
-  const signupuser = async (email, password) => {
-    return await createUserWithEmailAndPassword(firebaseAuth, email, password);
-  };
+  const setDemoSession = useCallback((user) => {
+    setDemoUser(user);
+    persistDemoUser(user);
+  }, []);
 
-  const loginuser = async (email, password) => {
-    return await signInWithEmailAndPassword(firebaseAuth, email, password);
-  };
+  const signupuser = useCallback(
+    async (email, password, role = "student", name) => {
+      if (isBackendEnabled) {
+        const result = await backendApi.register({ email, password, role, name });
+        setBackendUser(result.user);
+        return result;
+      }
 
+      if (isFirebaseEnabled && auth) {
+        return createUserWithEmailAndPassword(auth, email, password);
+      }
 
-  const provider = new GoogleAuthProvider();
-  provider.addScope("profile");
-  provider.addScope("email");
-  const loginWithGoogle = async () => {
-
-    return await signInWithPopup(firebaseAuth, provider);
-  };
-
-
-
-  const addTeacher = async (teacherData) => {
-    const db = getFirestore(firebaseApp);
-    try {
-      const docRef = await addDoc(collection(db, "teachers"), {
-        name: teacherData.name,
-        subject: teacherData.subject || "General",
-        topics: teacherData.topics || ["General"],
-        rating: 5,
-        ratingCount: 0,
-        authenticity: Math.floor(Math.random() * 15) + 80,
-        bias: Math.floor(Math.random() * 15) + 5,
-        // No Auth UID needed as teachers are just data entities now
-        createdAt: new Date()
-      });
-      return docRef.id;
-    } catch (error) {
-      console.error("Error adding teacher:", error);
-      throw error;
-    }
-  };
-
-  const value = {
-    signupuser,
-    loginuser,
-    loginWithGoogle,
-    isUserLoggedIn,
-    currentUser,
-    addTeacher
-  };
-
-  return (
-    <FirebaseContext.Provider value={value}>
-      {children}
-    </FirebaseContext.Provider>
+      if (!email || !password || password.length < 6) {
+        throw new Error("Enter a valid email and a password with at least 6 characters.");
+      }
+      const user = buildDemoUser(email, name, role);
+      setDemoSession(user);
+      return { user };
+    },
+    [setDemoSession]
   );
+
+  const loginuser = useCallback(
+    async (email, password, fallbackRole = "student") => {
+      if (isBackendEnabled) {
+        const result = await backendApi.login(email, password);
+        setBackendUser(result.user);
+        return result;
+      }
+
+      if (isFirebaseEnabled && auth) {
+        return signInWithEmailAndPassword(auth, email, password);
+      }
+
+      if (!email || !password) {
+        throw new Error("Enter your email and password.");
+      }
+      if (password.length < 6) {
+        throw new Error("Password must be at least 6 characters.");
+      }
+      const user = buildDemoUser(email, undefined, fallbackRole);
+      setDemoSession(user);
+      return { user };
+    },
+    [setDemoSession]
+  );
+
+  const loginWithGoogle = useCallback(async () => {
+    if (isBackendEnabled) {
+      throw new Error(
+        "Google sign-in is not configured for the PostgreSQL backend. Use email and password, or add Google OAuth."
+      );
+    }
+
+    if (isFirebaseEnabled && auth) {
+      const provider = new GoogleAuthProvider();
+      provider.addScope("profile");
+      provider.addScope("email");
+      return signInWithPopup(auth, provider);
+    }
+
+    const user = buildDemoUser("guest@parikshak.ai", "Demo Guest");
+    setDemoSession(user);
+    return { user };
+  }, [setDemoSession]);
+
+  const logout = useCallback(async () => {
+    if (isBackendEnabled) {
+      try {
+        await backendApi.logout();
+      } finally {
+        setBackendUser(null);
+      }
+    } else if (isFirebaseEnabled && auth) {
+      await signOut(auth);
+    }
+    setDemoSession(null);
+    window.localStorage.removeItem("userRole");
+  }, [setDemoSession]);
+
+  const addTeacher = useCallback(async (teacherData) => addTeacherRecord(teacherData), []);
+
+  const currentUser = isBackendEnabled ? backendUser : isFirebaseEnabled ? firebaseUser : demoUser;
+  const value = useMemo(
+    () => ({
+      currentUser,
+      isUserLoggedIn: Boolean(currentUser),
+      authReady,
+      authProvider,
+      backendMode: isBackendEnabled,
+      demoMode: authProvider === "demo",
+      signupuser,
+      loginuser,
+      loginWithGoogle,
+      logout,
+      addTeacher,
+    }),
+    [currentUser, authReady, signupuser, loginuser, loginWithGoogle, logout, addTeacher]
+  );
+
+  return <FirebaseContext.Provider value={value}>{children}</FirebaseContext.Provider>;
+};
+
+export const useFirebase = () => {
+  const context = useContext(FirebaseContext);
+  if (!context) {
+    throw new Error("useFirebase must be used inside a FirebaseProvider");
+  }
+  return context;
 };

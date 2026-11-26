@@ -1,92 +1,324 @@
-# 🎓 Parikshak AI
+# Parikshak AI
 
-URL : https://parikshakfinalhost.vercel.app/
-> **Your Personal AI Pedagogical Coach**
+**Teaching intelligence for better classrooms.**
 
-**Prekshak AI** (meaning "Examiner" in Hindi) is an advanced AI-powered platform designed to evaluate and improve classroom teaching quality. It acts as a smart coach for teachers and an evaluation tool for students/admins, analyzing **Video, Audio, and Content** to provide a 360-degree performance report.
+Parikshak AI evaluates a classroom recording across video behaviour, audio delivery and content coverage, then turns the result into a practical coaching report for the teacher.
 
----
-
-## 🚀 What Does It Do?
-Parikshak AI watches a classroom lecture just like a human expert would, but with the precision of AI. It answers three key questions:
-1.  **How does the teacher look?** (Body language, confidence, eye contact)
-2.  **How does the teacher sound?** (Tone, clarity, speed, enthusiasm)
-3.  **What is the teacher saying?** (Syllabus coverage, correctness, explanation quality)
+React + Vite frontend, optional Google Gemini AI, and a self-hosted **Node/Express + PostgreSQL** auth/data API running in Docker.
 
 ---
 
-## ✨ Key Features
+## Highlights
 
-### 1. 📹 **Video Behavioral Analysis** (Computer Vision)
-We use computer vision to track the teacher's movements frame-by-frame:
-*   **Emotion Detection**: Are they smiling, neutral, or angry?
-*   **Gaze Tracking**: Are they maintaining eye contact or constantly reading from notes?
-*   **Posture & Gestures**: Are they standing confident or closed off? Are they using hand gestures to explain concepts?
-*   **Activity Tracking**: Detects when they are writing on the board vs. lecturing.
-
-### 2. 🎙️ **Deep Audio Forensics** (Signal Processing & AI)
-We analyze the audio waveform and transcript to understand delivery:
-*   **Voice Analytics**: Measures speaking pace (too fast/slow?) and pitch variation (monotone vs. dynamic).
-*   **Diarization**: Distinguishes between when the Teacher is speaking vs. Student interactions.
-*   **Disturbance Detection**: Identifies background noise or interruptions.
-
-### 3. 🧠 **Content & Syllabus Verification** (Generative AI)
-*   **Syllabus Matching**: Upload a PDF or paste text (e.g., "Intro to Physics"), and the AI checks if the teacher actually covered the required topics.
-*   **Quality Check**: Evaluates the examples used, content simplification, and how well doubts were answered.
-*   **Hallucination Check**: Ensures the teacher stays on topic.
-
-### 4. 📊 **Comprehensive Reports (Insights)**
-*   Get a **single "Quality Score"** (out of 5).
-*   View detailed timelines of the class (e.g., *"At 10:05, Teacher explained code clearly"; "At 10:20, Teacher looked confused"*).
-*   **Live Monitor**: Real-time analysis for active classroom sessions.
+- **Video behaviour analysis** — gaze, expression, posture, movement and board work using MediaPipe.
+- **Audio signal check** — waveform, speech/silence ratio, pause inventory, pace, noise cues and local coaching suggestions.
+- **Content and syllabus check** — optional PDF or pasted reference used to spot covered and missing topics.
+- **Coaching reports** — scores, timelines and concrete next steps instead of a bare rating.
+- **Instructor insights** — student reviews and saved AI report history per instructor.
+- **Evidence-grounded coach** — RAG over the lecture transcript, hybrid retrieval, LangGraph verification and rubric-linked citations.
+- **Unified lesson workspace** — transcript, audio timeline, visual events, evidence pins and coaching in one place.
+- **Coaching goals + follow-up** — set one weekly goal, then compare the same dimension on the next lesson.
+- **Feynman teach-back drill** — explain a concept simply and get a local clarity check with follow-up questions.
+- **Voice coach** — Sarvam Indian-English speech plus Gemini feedback scores a spoken reflection on specificity, timing and student action.
+- **No punitive emotion scoring** — expression is private practice only, never a penalty or formal evaluation.
+- **Analytics dashboard** — evaluation activity, rating distribution, top instructors and recent reports.
+- **Full report detail** — print/PDF, JSON export, copy link and report deletion.
+- **Review management** — users can delete their own reviews; admins can remove any review.
+- **Instructor management** — admins can add, edit and delete instructor profiles.
+- **Private practice studio** — webcam-based gaze and movement practice with no saved or punitive emotion scores.
+- **JWT auth in PostgreSQL** — httpOnly cookie sessions, bcrypt password hashing.
+- **Light and dark themes** — light is the default; dark mode is one click away.
+- **Demo fallback** — if the API is not configured, the app uses local demo data.
 
 ---
 
-## 🛠️ Technology Stack
-*   **Frontend**: React.js (Vite), TailwindCSS
-*   **AI Models**:
-    *   **Google Gemini 2.5 Flash**: For deep semantic analysis (transcript, feedback, syllabus matching).
-    *   **MediaPipe**: For real-time facial landmarks and pose detection on the edge (browser).
-    *   **Pitchfinder**: For audio signal processing (pitch/frequency analysis).
-*   **Backend / Database**: Firebase (Firestore, Auth)
+## Quick start (PostgreSQL + API + frontend)
+
+1. Start Docker Desktop.
+2. Start the database and auth API:
+
+```bash
+docker compose up -d --build
+```
+
+3. Install frontend dependencies and start Vite:
+
+```bash
+npm install
+npm run dev
+```
+
+Open **http://127.0.0.1:5173**.
+
+The frontend uses `VITE_API_URL=/api`, and Vite proxies `/api` to `http://127.0.0.1:4000`.
+
+### Seeded login accounts
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Student | `demo@parikshak.ai` | `demo123` |
+| Teacher | `teacher@parikshak.ai` | `teacher123` |
+| Admin | `admin@parikshak.ai` | `admin123` |
+
+Teachers, reviews and a sample evaluation report are seeded automatically on first API start.
+
+### Useful commands
+
+```bash
+docker compose ps                  # container status
+docker compose logs -f api         # API logs
+docker compose down                # stop containers
+docker compose up -d --build api   # rebuild API after server changes
+
+npm run build                      # frontend production build
+npm run lint                       # eslint
+npm run stack:up                   # same as docker compose up -d --build
+npm run stack:down                 # stop the stack
+```
 
 ---
 
-## ⚡ How to Run Locally
+## Where is the database?
 
-1.  **Clone the Repository**
-    ```bash
-    git clone https://github.com/devGP7/parikshaksymbi.git
-    cd parikshaksymbi
-    ```
+- Docker container: `parikshak-db`
+- Image: `postgres:16-alpine`
+- Host port: **5436** → container port `5432`
+- Database / user / password (dev): `parikshak` / `parikshak` / `parikshak_dev_password`
+- Docker volume: `parikshak_parikshak_pgdata`
+- Data directory inside the container: `/var/lib/postgresql/data`
 
-2.  **Install Dependencies**
-    ```bash
-    npm install
-    ```
+Connect with psql:
 
-3.  **Set Up Environment Keys**
-    Create a file named `.env` in the root folder and add your keys:
-    ```env
-    VITE_FIREBASE_API_KEY=your_firebase_key
-    VITE_EXTERNAL_API_KEY=your_google_gemini_key
-    ```
+```bash
+docker compose exec db psql -U parikshak -d parikshak
+```
 
-4.  **Run the App**
-    ```bash
-    npm run dev
-    ```
-    Open `http://localhost:5173` in your browser.
+Or from a database GUI such as pgAdmin/DBeaver:
 
----
+```text
+Host: 127.0.0.1
+Port: 5436
+Database: parikshak
+User: parikshak
+Password: parikshak_dev_password
+```
 
-## 📸 Usage Workflow
-1.  **Login**: Sign in as a Student or Admin.
-2.  **Upload**: Go to "Upload & Analyse" and select a video file of a lecture.
-3.  **Reference (Optional)**: Upload a Syllabus PDF to compare against.
-4.  **Evaluate**: Click "Evaluate". The AI will process video, audio, and text in parallel.
-5.  **View Results**: See the scores, graphs, and actionable feedback immediately.
+Tables created automatically: `users`, `teachers`, `reviews`, `reports`.
+
+> Host port 5436 is used because 5432 is occupied by a local PostgreSQL installation and 5433 by another project on this machine.
 
 ---
 
-**Built with ❤️ for better education.**
+## Evidence-grounded coach (RAG + LangGraph)
+
+The coach turns a lecture transcript and video/audio events into a rubric-aligned report where **every claim is linked to a timestamped evidence quote**.
+
+Pipeline:
+
+1. **Discourse-aware chunking** — sentence/turn groups with approximate timestamps and one-sentence overlap.
+2. **Hybrid retrieval** — PostgreSQL `pgvector` dense search + BM25 full-text search, fused with reciprocal rank fusion.
+3. **MMR-lite reranking** — reduces duplicate transcript chunks and keeps context diverse.
+4. **LangGraph agent** — `plan → retrieve → assess → verify → retry (conditional) → coach → finalize`.
+5. **Citation verifier** — drops unsupported claims, computes citation precision and evidence coverage.
+6. **Human-review UI** — confidence, coverage, verified/unverified evidence, timestamped quotes, LangGraph trace and disclaimer.
+
+If `GEMINI_API_KEY` is set, the assessment uses Gemini. Without it, a deterministic rule-based baseline still runs the full retrieval/verification pipeline so the feature is testable offline.
+
+### Run the retrieval evaluation
+
+```bash
+cd server
+npm run eval:rag
+```
+
+The small benchmark uses manually labelled classroom transcripts (`server/eval/rag-eval.json`). Latest measured results on this machine:
+
+| Metric | Value |
+| --- | --- |
+| Cases / dimension queries | 5 / 27 |
+| Recall@5 | 1.00 |
+| MRR | 0.963 |
+| Evidence coverage | 1.00 |
+| Citation precision | 1.00 |
+| Avg retrieval latency | 5.73 ms |
+| Embedding mode | local hashed 768-d fallback |
+
+These numbers are from a small synthetic benchmark, not a claim of classroom-wide validity. Add a Gemini key and more labelled cases for a realistic evaluation.
+
+Coaching loop:
+
+- The Lesson Workspace shows the transcript/event timeline and evidence pins.
+- The teacher sets **one** weekly goal from the coaching actions.
+- A later recording for the same instructor compares the same rubric dimension against the baseline.
+- Goals are stored in `coaching_goals` and can be marked complete.
+- The Feynman-style “Explain it simply” drill gives a local clarity score, jargon hints and follow-up questions.
+
+API:
+
+- `GET /api/ai/status`
+- `POST /api/ai/coach` with `{ reportId }`
+- `GET /api/ai/workspace/:reportId` — transcript chunks, previous report and active goals
+- `GET /api/ai/runs/:runId`
+- `GET /api/ai/eval/latest`
+- `GET /api/goals?teacherId=...`
+- `POST /api/goals`
+- `PATCH /api/goals/:id`
+
+## Authentication: which API is needed?
+
+No third-party auth API is required. This project uses a **self-hosted auth API**:
+
+- `POST /api/auth/register` — create user, hash password with bcrypt, set JWT cookie
+- `POST /api/auth/login` — verify password, set JWT cookie
+- `POST /api/auth/logout` — clear the cookie
+- `GET /api/auth/me` — return the current session user
+- `POST /api/auth/change-password` — change password after verifying the current one
+
+Data endpoints:
+
+- `GET /api/stats` — dashboard counts, rating distribution, activity trend and recent reports
+- `GET /api/me/reports` — reports created by the signed-in user
+- `GET /api/teachers`
+- `POST /api/teachers` (admin only)
+- `PATCH/DELETE /api/teachers/:id` (admin only)
+- `POST /api/teachers/resolve` (find or create by name; any signed-in user)
+- `GET/POST /api/teachers/:id/reviews` (POST requires login)
+- `DELETE /api/teachers/:id/reviews/:reviewId` (owner or admin)
+- `GET/POST /api/teachers/:id/reports` (POST allows guests)
+- `GET/DELETE /api/teachers/:id/reports/:reportId` (DELETE for creator or admin)
+
+Security notes:
+
+- Passwords are hashed with **bcrypt**.
+- Sessions use a **JWT stored in an httpOnly cookie** (7 days).
+- Change `JWT_SECRET` in `docker-compose.yml` before deploying.
+- Set `COOKIE_SECURE=true` when serving over HTTPS.
+
+### If you prefer a managed auth service
+
+These are alternatives, not required by the current setup:
+
+| Option | What you get |
+| --- | --- |
+| **Supabase Auth** | Hosted Postgres + auth API + OAuth |
+| **Auth0 / Clerk** | Hosted login, social login, MFA |
+| **Firebase Auth** | Google/social login + Firestore |
+| **Google OAuth** | Add Google Cloud OAuth Client ID/Secret + callback route |
+
+The current UI hides the Google button in PostgreSQL mode because Google OAuth is not configured. Email/password auth works out of the box.
+
+---
+
+## Environment variables
+
+Frontend (`.env`, already created for this machine):
+
+```env
+VITE_API_URL=/api
+# Optional Gemini
+VITE_EXTERNAL_API_KEY=
+VITE_GEMINI_MODEL=gemini-3.1-flash-lite
+
+# Server-side voice layer
+SARVAM_API_KEY=
+SARVAM_TTS_MODEL=bulbul:v3
+SARVAM_TTS_SPEAKER=priya
+SARVAM_STT_MODEL=saaras:v4
+```
+
+- Leave `VITE_API_URL` empty to force local demo mode.
+- `server/.env.example` contains the API's local development values.
+
+API environment (provided by Docker Compose):
+
+```env
+PORT=4000
+DATABASE_URL=postgres://parikshak:parikshak_dev_password@db:5432/parikshak
+JWT_SECRET=change-this-to-a-long-random-secret
+CORS_ORIGIN=http://localhost:5173,http://127.0.0.1:5173
+COOKIE_SECURE=false
+```
+
+---
+
+## Demo mode
+
+If `VITE_API_URL` is empty:
+
+- seeded instructors, reviews and reports use `localStorage`;
+- video/audio signal analysis runs locally;
+- heuristic evaluation reports are generated without Gemini;
+- any email with a 6+ character password can sign in.
+
+---
+
+## Gemini / AI
+
+Gemini is optional and separate from auth.
+
+- Without a key, the app generates realistic demo reports locally.
+- With `VITE_EXTERNAL_API_KEY` set, transcription and evaluation call `gemini-3.1-flash-lite`.
+- With `GEMINI_API_KEY` and `SARVAM_API_KEY` set server-side, the evidence coach and voice coach run fully on Gemini + Sarvam.
+- `server.py` is an optional Colab/FastAPI audio-model backend for streaming emotion/noise analysis. It is unrelated to auth. Point `VITE_AUDIO_SERVER_URL` at it if you deploy it.
+
+---
+
+## Routes
+
+| Route | Purpose |
+| --- | --- |
+| `/` | Landing page |
+| `/login`, `/signup` | Authentication |
+| `/dashboard` | Analytics overview and my evaluations |
+| `/reports/:teacherId/:reportId` | Full report, print/PDF, JSON export |
+| `/textanalysis` or `/upload` | Upload and evaluate a recording |
+| `/insights` | Instructor reviews and AI reports |
+| `/feedback` | Student feedback portal |
+| `/live` | Private webcam practice studio |
+| `/audio` | Deep audio analysis |
+| `/profile` | Account, role and theme settings |
+
+---
+
+## Tech stack
+
+- React 19 + Vite 7 + Tailwind CSS 4
+- React Router 7
+- Node.js 22 + Express 4
+- PostgreSQL 16 + pgvector (Docker)
+- LangChain + LangGraph
+- JWT + bcrypt + httpOnly cookies
+- Google Gemini (optional)
+- MediaPipe Tasks Vision
+
+---
+
+## Project structure
+
+```text
+src/                    React frontend
+  components/           Pages and shared UI
+  context/              Auth/session and theme providers
+  lib/                   API client, Firebase config, formatting
+  services/              API/demo data layer and Gemini integration
+server/                 Express + PostgreSQL auth/data API
+  src/index.js          API entry point
+  src/db.js             schema + seed data
+  src/auth.js           JWT/cookie middleware
+  src/routes/           auth, teachers, stats, ai routes
+  src/ai/               chunking, embeddings, retrieval, LangGraph agent, verifier
+  src/routes/goals.js   Coaching goals API
+  scripts/eval-rag.js   Retrieval benchmark runner
+  eval/rag-eval.json    Labelled classroom retrieval benchmark
+  Dockerfile
+docker-compose.yml      Postgres + API containers
+server.py               Optional streaming audio-model backend
+```
+
+---
+
+## Notes
+
+- Video/audio model inference runs in the browser. Recordings are not uploaded to the auth API.
+- In PostgreSQL mode, evaluation reports for a typed instructor are saved only for signed-in users.
+- Role navigation is enforced by API permissions; changing the local role selector cannot grant server admin rights.

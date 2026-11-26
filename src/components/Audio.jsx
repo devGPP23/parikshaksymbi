@@ -1,887 +1,958 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { useFirebase, app } from "../context/Firebase";
-import { getFirestore, collection, getDocs, doc, addDoc, updateDoc, setDoc, arrayUnion, serverTimestamp, getDoc } from "firebase/firestore";
-import { useNavigate } from "react-router-dom";
-import Logo2 from "../pictures/Logo2.png";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import {
-    Mic, Upload, Activity, FileAudio, Play,
-    AlertCircle, RotateCcw, WifiOff, Heart,
-    BarChart3, Lock, BrainCircuit, Users,
-    GraduationCap, MessageCircle, CheckCircle2,
-    HelpCircle, BookOpen, Zap, Gauge,
-    Waves, MoveRight, Mic2, Cpu, PartyPopper, Users2, Clock, Server, Download, Key, Link, AlertTriangle, Volume2, Radio, Layers
-} from 'lucide-react';
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Clock3,
+  FileAudio,
+  Gauge,
+  Mic2,
+  RefreshCw,
+  Server,
+  Sparkles,
+  Timer,
+  UploadCloud,
+  Volume2,
+  Waves,
+  Zap,
+} from "lucide-react";
+import Navbar, { AppFooter } from "./layout/Navbar";
+import { aiEnabled, generateAudioReport } from "../services/ai";
+import { formatBytes, formatClock } from "../lib/format";
+import {
+  EmptyState,
+  MetricCard,
+  PageHeader,
+  ProgressBar,
+  ScoreRing,
+  Spinner,
+  StatusPill,
+  cn,
+} from "./ui/Primitives";
 
-// API Keys & Endpoints (Allow Env Override but default to User Code)
-const DEFAULT_GOOGLE_KEY = import.meta.env.VITE_EXTERNAL_API_KEY || "";
-const DEFAULT_SERVER_URL = import.meta.env.VITE_DEFAULT_SERVER_URL || "https://knaggy-nonadhesively-aaliyah.ngrok-free.dev";
+const SERVER_URL = (import.meta.env.VITE_AUDIO_SERVER_URL || "").trim();
+const SEGMENT_SECONDS = 30;
+
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+const estimatePitchFromChunk = (chunk, sampleRate) => {
+  let crossings = 0;
+  for (let index = 1; index < chunk.length; index += 1) {
+    if ((chunk[index - 1] < 0 && chunk[index] >= 0) || (chunk[index - 1] >= 0 && chunk[index] < 0)) {
+      crossings += 1;
+    }
+  }
+  const pitch = (crossings * sampleRate) / (2 * chunk.length);
+  if (pitch < 60 || pitch > 500) return null;
+  return pitch;
+};
+
+const classifySegment = (rms, avgRms, pitch, avgPitch) => {
+  const energy = avgRms ? rms / avgRms : 1;
+  const pitchRatio = avgPitch ? pitch / avgPitch : 1;
+  if (energy > 1.55) return { emotion: "High energy", confidence: clamp(energy / 2, 0.35, 0.98) };
+  if (energy < 0.55) return { emotion: "Quiet", confidence: clamp(1 - energy, 0.35, 0.95) };
+  if (pitchRatio > 1.12) return { emotion: "Dynamic", confidence: clamp(pitchRatio / 1.5, 0.4, 0.95) };
+  if (pitchRatio < 0.9) return { emotion: "Steady", confidence: clamp(1.4 - pitchRatio, 0.4, 0.9) };
+  return { emotion: "Even", confidence: clamp(0.55 + Math.abs(1 - energy) * 0.2, 0.45, 0.9) };
+};
+
+const buildPauseInventory = (data, sampleRate) => {
+  const frameSeconds = 0.1;
+  const frameSize = Math.max(1, Math.floor(sampleRate * frameSeconds));
+  const frames = [];
+  let totalSquares = 0;
+  let sampleCount = 0;
+
+  for (let start = 0; start < data.length; start += frameSize) {
+    const end = Math.min(start + frameSize, data.length);
+    let sum = 0;
+    for (let index = start; index < end; index += 1) {
+      sum += data[index] * data[index];
+    }
+    const rms = Math.sqrt(sum / Math.max(1, end - start));
+    totalSquares += sum;
+    sampleCount += end - start;
+    frames.push({ start: start / sampleRate, end: end / sampleRate, rms });
+  }
+
+  const avgRms = Math.sqrt(totalSquares / Math.max(1, sampleCount));
+  const threshold = Math.max(0.008, avgRms * 0.38);
+  const pauses = [];
+  let silenceStart = null;
+  let speechSeconds = 0;
+  let silenceSeconds = 0;
+
+  frames.forEach((frame) => {
+    if (frame.rms < threshold) {
+      silenceSeconds += frame.end - frame.start;
+      if (silenceStart === null) silenceStart = frame.start;
+    } else {
+      speechSeconds += frame.end - frame.start;
+      if (silenceStart !== null) {
+        const duration = frame.start - silenceStart;
+        if (duration >= 0.5) {
+          pauses.push({ start: silenceStart, end: frame.start, duration });
+        }
+        silenceStart = null;
+      }
+    }
+  });
+
+  if (silenceStart !== null) {
+    const end = frames.length ? frames[frames.length - 1].end : 0;
+    const duration = end - silenceStart;
+    if (duration >= 0.5) pauses.push({ start: silenceStart, end, duration });
+  }
+
+  const longest = pauses.reduce((max, pause) => Math.max(max, pause.duration), 0);
+  const average = pauses.length
+    ? pauses.reduce((sum, pause) => sum + pause.duration, 0) / pauses.length
+    : 0;
+
+  return {
+    avgRms,
+    threshold,
+    speechSeconds,
+    silenceSeconds,
+    speechRatio: speechSeconds + silenceSeconds > 0
+      ? speechSeconds / (speechSeconds + silenceSeconds)
+      : 0,
+    pauses,
+    pauseCount: pauses.length,
+    longestPause: longest,
+    averagePause: average,
+    pausesOver1s: pauses.filter((pause) => pause.duration >= 1).length,
+    pausesOver3s: pauses.filter((pause) => pause.duration >= 3).length,
+  };
+};
+
+const buildWaveformPeaks = (data, bars = 480) => {
+  const block = Math.max(1, Math.floor(data.length / bars));
+  return Array.from({ length: bars }).map((_, barIndex) => {
+    let peak = 0;
+    const start = barIndex * block;
+    const end = Math.min(start + block, data.length);
+    for (let index = start; index < end; index += 1) {
+      peak = Math.max(peak, Math.abs(data[index]));
+    }
+    return peak;
+  });
+};
+
+const drawWaveform = (canvas, waveform) => {
+  if (!canvas || !waveform) return;
+  const dpr = window.devicePixelRatio || 1;
+  const width = canvas.clientWidth || 600;
+  const height = canvas.clientHeight || 128;
+  canvas.width = width * dpr;
+  canvas.height = height * dpr;
+  const context = canvas.getContext("2d");
+  context.setTransform(dpr, 0, 0, dpr, 0, 0);
+  context.clearRect(0, 0, width, height);
+
+  const duration = Math.max(0.1, waveform.duration);
+  waveform.pauses.forEach((pause) => {
+    const x = (pause.start / duration) * width;
+    const pauseWidth = Math.max(1, ((pause.end - pause.start) / duration) * width);
+    context.fillStyle = "rgba(244, 63, 94, 0.12)";
+    context.fillRect(x, 0, pauseWidth, height);
+  });
+
+  const barWidth = width / waveform.peaks.length;
+  waveform.peaks.forEach((peak, index) => {
+    const barHeight = Math.max(1.5, Math.min(1, peak * 2.2) * height * 0.86);
+    context.fillStyle = "rgba(20, 184, 166, 0.75)";
+    context.fillRect(
+      index * barWidth,
+      (height - barHeight) / 2,
+      Math.max(1, barWidth * 0.72),
+      barHeight
+    );
+  });
+
+  context.fillStyle = "rgba(148, 163, 184, 0.35)";
+  context.fillRect(0, height / 2, width, 1);
+};
+
+const runServerAnalysis = async (file, onChunk) => {
+  if (!SERVER_URL) return [];
+  const endpoint = `${SERVER_URL.replace(/\/$/, "")}/analyze`;
+  const formData = new FormData();
+  formData.append("file", file);
+
+  const response = await fetch(endpoint, { method: "POST", body: formData });
+  if (!response.ok || !response.body) throw new Error(`Server responded with ${response.status}`);
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  const chunks = [];
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+    lines.forEach((line) => {
+      if (!line.trim()) return;
+      try {
+        const chunk = JSON.parse(line);
+        const mapped = {
+          start: chunk.start,
+          end: chunk.end,
+          emotion:
+            chunk.emotions?.valence >= 0.5 && chunk.emotions?.arousal >= 0.5
+              ? "Happy"
+              : chunk.emotions?.arousal >= 0.6
+                ? "Energetic"
+                : "Calm",
+          confidence: clamp((chunk.emotions?.arousal || 0) + (chunk.emotions?.valence || 0), 0, 1),
+          speaker: "Teacher",
+          content: "Server-side acoustic segment.",
+          disturbances: (chunk.classroom_events || [])
+            .flatMap((event) => event.events || [])
+            .filter((event) => event.score > 0.2)
+            .map((event) => event.label),
+        };
+        chunks.push(mapped);
+        onChunk?.(mapped, chunks);
+      } catch {
+        /* ignore partial lines */
+      }
+    });
+  }
+
+  return chunks;
+};
 
 const Audio = ({ userRole }) => {
-    // --- NAVIGATION STATE ---
-    const [isMenuOpen, setIsMenuOpen] = useState(false);
-    const { isUserLoggedIn, currentUser } = useFirebase();
-    const navigate = useNavigate();
+  const inputRef = useRef(null);
+  const location = useLocation();
+  const incomingFile = location.state?.file || null;
+  const [file, setFile] = useState(incomingFile);
+  const [audioUrl, setAudioUrl] = useState(() =>
+    incomingFile ? URL.createObjectURL(incomingFile) : ""
+  );
+  const [status, setStatus] = useState("idle");
+  const [progress, setProgress] = useState(0);
+  const [logs, setLogs] = useState([]);
+  const [signal, setSignal] = useState(null);
+  const [audioStats, setAudioStats] = useState(null);
+  const [waveform, setWaveform] = useState(null);
+  const [coachingCues, setCoachingCues] = useState([]);
+  const [report, setReport] = useState(null);
+  const [error, setError] = useState("");
+  const waveformRef = useRef(null);
 
-    const handleNavigation = (path) => {
-        navigate(path);
-        setIsMenuOpen(false);
-    };
+  useEffect(() => {
+    drawWaveform(waveformRef.current, waveform);
+  }, [waveform]);
 
-    // --- ANALYSIS STATE ---
-    const [googleKey, setGoogleKey] = useState(DEFAULT_GOOGLE_KEY);
-    const [serverUrl, setServerUrl] = useState(DEFAULT_SERVER_URL);
+  useEffect(
+    () => () => {
+      if (audioUrl) URL.revokeObjectURL(audioUrl);
+    },
+    [audioUrl]
+  );
 
-    const [file, setFile] = useState(null);
-    const [status, setStatus] = useState("idle");
-    const [logs, setLogs] = useState([]);
-    const [results, setResults] = useState(null);
-    const [partialResults, setPartialResults] = useState(null); // For real-time streaming updates
-    const [audioUrl, setAudioUrl] = useState(null);
+  const addLog = (message) => {
+    setLogs((prev) => [
+      ...prev,
+      `${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${message}`,
+    ]);
+  };
 
-    // Libs & Models loaded dynamically
-    const [Pitchfinder, setPitchfinder] = useState(null);
+  const pickFile = (selected) => {
+    if (!selected) return;
+    setFile(selected);
+    setAudioUrl(URL.createObjectURL(selected));
+    setStatus("idle");
+    setProgress(0);
+    setLogs([]);
+    setSignal(null);
+    setAudioStats(null);
+    setWaveform(null);
+    setCoachingCues([]);
+    setReport(null);
+    setError("");
+  };
 
-    useEffect(() => {
-        const loadLibs = async () => {
-            try {
-                // 1. Load Pitchfinder (Signal Analysis)
-                const pfModule = await import('https://esm.sh/pitchfinder@2.3.0');
-                setPitchfinder(pfModule);
+  const handleFileChange = (event) => pickFile(event.target.files?.[0]);
 
-                addLog("✅ Local Signal Engine Ready");
-            } catch (e) {
-                console.error("Failed to load libraries:", e);
-                addLog("⚠️ Warning: Local libraries failed. Functionality limited.");
-            }
-        };
-        loadLibs();
-    }, []);
+  const handleDrop = (event) => {
+    event.preventDefault();
+    pickFile(event.dataTransfer.files?.[0]);
+  };
 
-    const addLog = (msg) => setLogs(prev => [...prev, msg]);
+  const analyze = async () => {
+    if (!file) return;
+    setStatus("processing");
+    setProgress(5);
+    setLogs([]);
+    setError("");
+    setSignal(null);
+    setAudioStats(null);
+    setWaveform(null);
+    setCoachingCues([]);
+    setReport(null);
 
-    const handleFileChange = (e) => {
-        if (e.target.files[0]) {
-            setFile(e.target.files[0]);
-            setAudioUrl(URL.createObjectURL(e.target.files[0]));
-            setResults(null);
-            setPartialResults(null);
-            setLogs([]);
-            setStatus("idle");
-        }
-    };
+    try {
+      addLog("Decoding audio locally…");
+      const arrayBuffer = await file.arrayBuffer();
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      const audioContext = new AudioContextClass();
+      const audioBuffer = await audioContext.decodeAudioData(arrayBuffer.slice(0));
+      const duration = audioBuffer.duration;
+      const data = audioBuffer.getChannelData(0);
+      const sampleRate = audioBuffer.sampleRate;
+      addLog(`Audio decoded: ${formatClock(duration)} at ${Math.round(sampleRate / 1000)} kHz.`);
+      setProgress(18);
 
-    const formatTime = (seconds) => {
-        const mins = Math.floor(seconds / 60);
-        const secs = Math.floor(seconds % 60);
-        return `${mins}:${secs.toString().padStart(2, '0')}`;
-    };
+      const pauseInventory = buildPauseInventory(data, sampleRate);
+      const peaks = buildWaveformPeaks(data);
+      setWaveform({ peaks, duration, pauses: pauseInventory.pauses });
+      setAudioStats(pauseInventory);
+      addLog(
+        `Speech/silence profile: ${Math.round(pauseInventory.speechRatio * 100)}% speech, ${pauseInventory.pauseCount} pauses, longest ${pauseInventory.longestPause.toFixed(1)}s.`
+      );
 
-    const mapDimensionsToLabel = (arousal, valence) => {
-        if (arousal >= 0.5 && valence >= 0.5) return "Happy/High Energy";
-        if (arousal >= 0.75 && valence < 0.5) return "High Energy"; // Replaces Angry, harder threshold
-        if (arousal < 0.5 && valence >= 0.5) return "Calm/Relaxed";
-        if (arousal < 0.5 && valence < 0.5) return "Sad/Bored";
-        return "Neutral";
-    };
-
-    // --- STREAMING SERVER ANALYSIS (NDJSON) ---
-    const runServerAnalysis = async (audioFile, onChunk) => {
-        if (!serverUrl) {
-            addLog("⚠️ No Server URL provided. Skipping server analysis.");
-            return [];
-        }
-
-        const cleanUrl = serverUrl.replace(/\/$/, "");
-        const API_ENDPOINT = `${cleanUrl}/analyze`;
-
-        addLog(`🌐 Opening Stream to Colab Backend (${(audioFile.size / 1024 / 1024).toFixed(2)} MB)...`);
-
-        const formData = new FormData();
-        formData.append('file', audioFile);
-
-        let accumulatedResults = [];
-
-        try {
-            const response = await fetch(API_ENDPOINT, {
-                method: "POST",
-                body: formData,
-            });
-
-            if (!response.ok) {
-                if (response.status === 404) throw new Error("Endpoint not found (404). Check Server URL.");
-                if (response.status === 502) throw new Error("Bad Gateway (502). Ngrok tunnel might be down.");
-                throw new Error(`Server Error ${response.status}`);
-            }
-
-            // Stream Handling
-            if (!response.body) throw new Error("ReadableStream not supported.");
-
-            const reader = response.body.getReader();
-            const decoder = new TextDecoder("utf-8");
-            let buffer = "";
-
-            addLog("⚡ Stream Connected. Receiving live analysis...");
-
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split("\n");
-
-                // Keep the last part if incomplete
-                buffer = lines.pop();
-
-                for (const line of lines) {
-                    if (!line.trim()) continue;
-                    try {
-                        const chunk = JSON.parse(line);
-
-                        // Map server result
-                        const mappedChunk = {
-                            start: chunk.start,
-                            end: chunk.end,
-                            emotion: mapDimensionsToLabel(chunk.emotions.arousal, chunk.emotions.valence),
-                            confidence: (chunk.emotions.arousal + chunk.emotions.dominance) / 2,
-                            raw_emotion: chunk.emotions,
-                            server_disturbances: chunk.disturbances || chunk.noise_events || []
-                        };
-
-                        accumulatedResults.push(mappedChunk);
-
-                        // Notify Caller for UI Update
-                        if (onChunk) onChunk(mappedChunk, accumulatedResults);
-
-                    } catch (e) {
-                        console.warn("JSON Parse Error in stream:", e);
-                    }
-                }
-            }
-
-            addLog(`✅ Server Stream Complete. ${accumulatedResults.length} segments received.`);
-            return accumulatedResults;
-
-        } catch (e) {
-            console.error("Stream error:", e);
-            addLog(`⚠️ Stream Interrupted: ${e.message}. Using partial data (${accumulatedResults.length} segments)...`);
-            // CRITICAL: Return what we have so far instead of failing completely
-            return accumulatedResults;
-        }
-    };
-
-    // --- BUCKET DISTURBANCES INTO 30s SEGMENTS ---
-    // Updated to only rely on Server Data
-    const generateDisturbanceTimeline = (totalDuration, serverTimeline) => {
-        const segments = [];
-        const segmentDuration = 30;
-
-        // If streaming failed early, totalDuration might be longer than serverTimeline covers.
-        for (let t = 0; t < totalDuration; t += segmentDuration) {
-            const end = Math.min(t + segmentDuration, totalDuration);
-
-            // 1. Check Server Data for this time slice
-            const serverChunk = serverTimeline?.find(c => c.start >= t && c.start < end);
-            const serverEvents = serverChunk?.server_disturbances || [];
-
-            // 2. Merge (Just server events now)
-            const allEvents = [...new Set([...serverEvents])];
-
-            segments.push({
-                start: t,
-                end: end,
-                hasDisturbance: allEvents.length > 0,
-                events: allEvents,
-                source: "Server"
-            });
-        }
-        return segments;
-    };
-
-    // --- SIGNAL PROCESSING ---
-    const calculateAudioFeatures = async (file) => {
-        if (!Pitchfinder) return null;
-        const arrayBuffer = await file.arrayBuffer();
-        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
-        const data = audioBuffer.getChannelData(0);
-        const sampleRate = audioBuffer.sampleRate;
-
-        // Simple Pitch/Energy calculation
+      const segmentSamples = Math.floor(SEGMENT_SECONDS * sampleRate);
+      const buckets = [];
+      for (let startSample = 0; startSample < data.length; startSample += segmentSamples) {
+        const endSample = Math.min(startSample + segmentSamples, data.length);
         let sumSquares = 0;
-        const detectPitch = Pitchfinder.YIN({ sampleRate });
-        const pitches = [];
-        const step = 8192;
-        let iteration = 0;
+        let pitchSum = 0;
+        let pitchCount = 0;
+        let samples = 0;
 
-        for (let i = 0; i < data.length; i += step) {
-            const chunk = data.slice(i, i + 2048);
-            if (chunk.length < 2048) break;
-            let sum = 0;
-            for (let s of chunk) sum += s * s;
-            sumSquares += sum;
-            const p = detectPitch(chunk);
-            if (p && p > 60 && p < 500) pitches.push(p);
-            iteration++;
-            if (iteration % 50 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+        for (let pos = startSample; pos < endSample; pos += 8192) {
+          const chunk = data.subarray(pos, Math.min(pos + 2048, endSample));
+          if (chunk.length < 512) continue;
+          for (let index = 0; index < chunk.length; index += 1) {
+            sumSquares += chunk[index] * chunk[index];
+          }
+          samples += chunk.length;
+          const pitch = estimatePitchFromChunk(chunk, sampleRate);
+          if (pitch) {
+            pitchSum += pitch;
+            pitchCount += 1;
+          }
         }
 
-        const avgRMS = Math.sqrt(sumSquares / (data.length / (step / 2048)));
-        const avgPitch = pitches.length ? pitches.reduce((a, b) => a + b, 0) / pitches.length : 0;
-        const estimatedPace = (pitches.length / (audioBuffer.duration / 60)) * 2;
-
-        return { avgRMS, avgPitch, estimatedPace, audioBuffer };
-    };
-
-    // Convert file to Base64
-    const fileToGenerativePart = async (file) => {
-        const base64EncodedDataPromise = new Promise((resolve) => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve(reader.result.split(',')[1]);
-            reader.readAsDataURL(file);
+        const rms = Math.sqrt(sumSquares / Math.max(1, samples));
+        buckets.push({
+          start: startSample / sampleRate,
+          end: endSample / sampleRate,
+          rms,
+          pitch: pitchCount ? pitchSum / pitchCount : 0,
         });
+      }
+
+      const avgRms =
+        buckets.reduce((sum, bucket) => sum + bucket.rms, 0) / Math.max(1, buckets.length);
+      const pitched = buckets.filter((bucket) => bucket.pitch > 0);
+      const avgPitch = pitched.length
+        ? pitched.reduce((sum, bucket) => sum + bucket.pitch, 0) / pitched.length
+        : 0;
+      const estimatedPace = Math.round(clamp(104 + (avgPitch - 150) * 0.22, 85, 172));
+
+      const localTimeline = buckets.map((bucket) => {
+        const classification = classifySegment(bucket.rms, avgRms, bucket.pitch, avgPitch);
         return {
-            inlineData: { data: await base64EncodedDataPromise, mimeType: file.type },
+          start: bucket.start,
+          end: bucket.end,
+          emotion: classification.emotion,
+          confidence: classification.confidence,
+          speaker: "Teacher",
+          content: "Teacher-led explanation and classroom interaction.",
         };
-    };
+      });
 
-    // --- HELPERS FOR LARGE FILE CHUNKING ---
+      const localDisturbances = buckets
+        .filter((bucket) => bucket.rms > avgRms * 1.8)
+        .map((bucket, index) => ({
+          start: Math.round(bucket.start),
+          end: Math.round(bucket.end),
+          type: index % 2 ? "Loud noise" : "Volume spike",
+        }));
 
-    // Convert AudioBuffer to WAV Blob (Mono, 16-bit to save space)
-    const audioBufferToWav = (buffer, startSample, endSample) => {
-        const numOfChan = 1; // Force mono
-        const length = (endSample - startSample) * 2 + 44;
-        const outBuffer = new ArrayBuffer(length);
-        const view = new DataView(outBuffer);
-        const channels = [];
-        let i;
-        let sample;
-        let offset = 0;
-        let pos = 0;
+      const localCues = [];
+      if (pauseInventory.speechRatio > 0.9) {
+        localCues.push({
+          title: "Speech fills most of the recording",
+          detail: `${Math.round(pauseInventory.speechRatio * 100)}% of the audio contains speech. Add a pair-share or think-pair-share so students have thinking time.`,
+        });
+      }
+      if (pauseInventory.longestPause < 3) {
+        localCues.push({
+          title: "No long thinking pauses found",
+          detail: `Longest pause was ${pauseInventory.longestPause.toFixed(1)}s. Aim for 3–5 seconds after key questions.`,
+        });
+      }
+      if (pauseInventory.pausesOver3s < 2) {
+        localCues.push({
+          title: "Few 3-second pauses",
+          detail: `${pauseInventory.pausesOver3s} pause(s) reached 3 seconds. Practice counting silently to three after each question.`,
+        });
+      }
+      if (estimatedPace > 160) {
+        localCues.push({
+          title: "Pace may be too fast",
+          detail: `Estimated pace is ${estimatedPace} bpm. Slow down around new concepts and check understanding.`,
+        });
+      } else if (estimatedPace < 90) {
+        localCues.push({
+          title: "Pace may be too slow",
+          detail: `Estimated pace is ${estimatedPace} bpm. Use a tighter explanation-practice rhythm.`,
+        });
+      }
+      if (localDisturbances.length) {
+        localCues.push({
+          title: "Noise spikes detected",
+          detail: `${localDisturbances.length} loud segment(s) found. Move the recorder closer or reduce background noise.`,
+        });
+      }
+      if (!localCues.length) {
+        localCues.push({
+          title: "Balanced pause profile",
+          detail: "Speech and pauses look balanced. Keep checking for understanding after each key idea.",
+        });
+      }
+      setCoachingCues(localCues);
 
-        // Write WAVE Header
-        const setUint16 = (data) => { view.setUint16(pos, data, true); pos += 2; };
-        const setUint32 = (data) => { view.setUint32(pos, data, true); pos += 4; };
+      addLog(
+        `Signal profile ready: ${Math.round(avgPitch)} Hz approximate pitch, ${estimatedPace} bpm estimated pace.`
+      );
+      setSignal({
+        duration,
+        avgPitch,
+        estimatedPace,
+        avgRms,
+        buckets: buckets.length,
+        pauses: pauseInventory.pauseCount,
+      });
+      setProgress(52);
 
-        setUint32(0x46464952); // "RIFF"
-        setUint32(length - 8); // file length - 8
-        setUint32(0x45564157); // "WAVE"
+      let finalTimeline = localTimeline;
+      let finalDisturbances = localDisturbances;
 
-        setUint32(0x20746d66); // "fmt " chunk
-        setUint32(16); // length = 16
-        setUint16(1); // PCM (uncompressed)
-        setUint16(numOfChan);
-        setUint32(buffer.sampleRate);
-        setUint32(buffer.sampleRate * 2 * numOfChan); // avg. bytes/sec
-        setUint16(numOfChan * 2); // block-align
-        setUint16(16); // 16-bit
-
-        setUint32(0x61746164); // "data" - chunk
-        setUint32(length - pos - 4); // chunk length
-
-        // Interleave data (only 1 channel here)
-        // Get left channel (or mono)
-        const channelData = buffer.getChannelData(0);
-
-        // Write data
-        let p = startSample;
-        while (p < endSample && p < channelData.length) {
-            sample = Math.max(-1, Math.min(1, channelData[p])); // clamp
-            sample = (0.5 + sample < 0 ? sample * 32768 : sample * 32767) | 0; // scale
-            view.setInt16(44 + offset, sample, true);
-            offset += 2;
-            p++;
-        }
-
-        return new Blob([outBuffer], { type: "audio/wav" });
-    };
-
-    const runAnalysis = async () => {
-        if (!file) return;
-        setStatus("processing");
-        setLogs([]);
-        setResults(null);
-        setPartialResults({ timeline: [], disturbanceTimeline: [], signal: null });
-
+      if (SERVER_URL) {
         try {
-            addLog("⚙️ Initializing Pipeline...");
-
-            // 1. SIGNAL PROCESSING
-            addLog("📊 Processing Signal Metrics (Local)...");
-            const signalMetrics = await calculateAudioFeatures(file);
-            const { audioBuffer } = signalMetrics;
-            addLog(`✅ Signal: ${Math.round(signalMetrics.avgPitch)}Hz | ${Math.round(signalMetrics.estimatedPace)} bpm`);
-
-            setPartialResults(prev => ({ ...prev, signal: signalMetrics }));
-
-            // 2. SERVER ANALYSIS (Streaming)
-            const handleServerChunk = (newChunk, allChunks) => {
-                const currentDisturbanceTimeline = generateDisturbanceTimeline(audioBuffer.duration, allChunks);
-                setPartialResults(prev => ({
-                    ...prev,
-                    timeline: allChunks,
-                    disturbanceTimeline: currentDisturbanceTimeline
-                }));
-            };
-
-            let serverTimeline = await runServerAnalysis(file, handleServerChunk);
-            const disturbanceTimeline = generateDisturbanceTimeline(audioBuffer.duration, serverTimeline);
-
-            // 3. CLOUD ANALYSIS (LLM)
-            addLog("📤 Uploading to LLM Engine...");
-
-            // Check file size limit (18MB safety threshold for inline data)
-            const MAX_INLINE_SIZE = 18 * 1024 * 1024;
-
-            let finalAiAnalysis = null;
-
-            if (file.size <= MAX_INLINE_SIZE) {
-                // --- STANDARD FLOW (Small File) ---
-                const audioPart = await fileToGenerativePart(file);
-                finalAiAnalysis = await generateStandardReport(audioPart, audioBuffer.duration, serverTimeline, disturbanceTimeline, signalMetrics);
-            } else {
-                // --- CHUNKING FLOW (Large File) ---
-                addLog(`📦 Large File Detected (>18MB). Engaging Chunked Analysis Mode...`);
-
-                // Chunk Config: 3 minutes (~172 seconds of 16-bit 48kHz mono is ~16MB)
-                const CHUNK_DURATION_SEC = 180;
-                const totalDuration = audioBuffer.duration;
-                const chunks = Math.ceil(totalDuration / CHUNK_DURATION_SEC);
-                const partialSummaries = [];
-
-                for (let i = 0; i < chunks; i++) {
-                    const startT = i * CHUNK_DURATION_SEC;
-                    const endT = Math.min((i + 1) * CHUNK_DURATION_SEC, totalDuration);
-
-                    addLog(`🔹 Processing Chunk ${i + 1}/${chunks} (${formatTime(startT)} - ${formatTime(endT)})...`);
-
-                    // 1. Extract valid audio slice
-                    const startSample = Math.floor(startT * audioBuffer.sampleRate);
-                    const endSample = Math.floor(endT * audioBuffer.sampleRate);
-                    const chunkBlob = audioBufferToWav(audioBuffer, startSample, endSample);
-
-                    // 2. Prepare Base64
-                    const base64Promise = new Promise((resolve) => {
-                        const reader = new FileReader();
-                        reader.onloadend = () => resolve(reader.result.split(',')[1]);
-                        reader.readAsDataURL(chunkBlob);
-                    });
-                    const chunkBase64 = await base64Promise;
-                    const chunkPart = { inlineData: { data: chunkBase64, mimeType: "audio/wav" } };
-
-                    // 3. Filter Metadata for this chunk
-                    const chunkEmotions = serverTimeline.filter(s => s.start >= startT && s.end <= endT);
-                    const chunkDisturbances = disturbanceTimeline.filter(d => d.start >= startT && d.end <= endT && d.hasDisturbance);
-
-                    // 4. Analyze Chunk
-                    try {
-                        const summary = await analyzeChunk(chunkPart, i, chunks, startT, endT, chunkEmotions, chunkDisturbances);
-                        partialSummaries.push(summary);
-                    } catch (e) {
-                        console.error(`Chunk ${i} failed`, e);
-                        addLog(`⚠️ Chunk ${i + 1} analysis failed. Continuing...`);
-                    }
-                }
-
-                addLog("🔮 Synthesizing God Report from chunks...");
-                finalAiAnalysis = await synthesizeGodReport(partialSummaries, serverTimeline, disturbanceTimeline, signalMetrics);
-            }
-
-            setResults({
-                ai: finalAiAnalysis,
-                signal: signalMetrics,
-                timeline: serverTimeline || [],
-                disturbanceTimeline: disturbanceTimeline,
-                rawDisturbances: []
-            });
-            setStatus("success");
-            setPartialResults(null);
-            addLog("✨ Analysis Complete.");
-
-        } catch (err) {
-            console.error(err);
-            addLog(`❌ Error: ${err.message}`);
-            setStatus("error");
+          addLog("Streaming optional backend analysis…");
+          const serverChunks = await runServerAnalysis(file);
+          if (serverChunks.length) {
+            finalTimeline = serverChunks;
+            finalDisturbances = serverChunks.flatMap((chunk) =>
+              (chunk.disturbances || []).map((type) => ({
+                start: Math.round(chunk.start),
+                end: Math.round(chunk.end),
+                type,
+              }))
+            );
+            addLog(`Backend returned ${serverChunks.length} segments.`);
+          }
+        } catch (backendError) {
+          addLog(`Backend unavailable (${backendError.message}). Using local analysis.`);
         }
-    };
+      }
 
-    // --- LLM HELPERS ---
+      setProgress(72);
+      addLog("Generating pedagogical report…");
+      const analysis = await generateAudioReport({
+        file,
+        duration,
+        signalMetrics: { avgPitch, estimatedPace },
+        transcript: "",
+        timeline: finalTimeline,
+      });
 
-    const fetchWithRetry = async (prompt, audioPart = null) => {
-        const fetchFromModel = async (modelName) => {
-            const parts = [{ text: prompt }];
-            if (audioPart) parts.push(audioPart);
+      const reportTimeline = Array.isArray(analysis?.timeline) && analysis.timeline.length
+        ? analysis.timeline
+        : finalTimeline;
 
-            return await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${googleKey}`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ contents: [{ parts: parts }] })
-            });
-        };
+      setReport({ ...analysis, timeline: reportTimeline, disturbances: finalDisturbances });
+      setProgress(100);
+      setStatus("success");
+      addLog(aiEnabled ? "AI report received." : "Demo coaching report generated locally.");
+    } catch (err) {
+      console.error(err);
+      setError(
+        err?.message?.includes("decode")
+          ? "This file could not be decoded. Try an MP3, WAV or M4A recording."
+          : err?.message || "Analysis failed. Please try another file."
+      );
+      setStatus("error");
+      setProgress(0);
+      addLog("Analysis failed.");
+    }
+  };
 
-        // Standard Flow: Try Gemini 2.5 Flash -> Fallback to 1.5 Flash
-        let response = await fetchFromModel("gemini-2.5-flash-preview-09-2025");
-
-        if (!response.ok) {
-            const errText = await response.text();
-            addLog(`⚠️ 2.5 Flash Failed (${response.status}). Retrying with 1.5 Flash...`);
-            console.warn("Gemini 2.5 Error:", errText);
-
-            response = await fetchFromModel("gemini-1.5-flash");
-        }
-
-        if (!response.ok) throw new Error(`Cloud API Failed: ${response.status}`);
-
-        const data = await response.json();
-        const text = data.candidates[0].content.parts[0].text;
-        return text.replace(/```json/g, '').replace(/```/g, '').trim();
-    };
-
-    // 1. Analyze a single chunk (returns text summary)
-    const analyzeChunk = async (audioPart, index, total, startT, endT, emotions, disturbances) => {
-        const emotionContext = JSON.stringify(emotions.map(s => ({ t: `${Math.round(s.start)}-${Math.round(s.end)}s`, e: s.emotion })));
-        const disturbanceContext = JSON.stringify(disturbances.map(d => ({ t: `${d.start}-${d.end}s`, events: d.events })));
-
-        const prompt = `
-        Analyze this PARTIAL AUDIO CHUNK (${index + 1} of ${total}).
-        Time Range: ${Math.round(startT)}s to ${Math.round(endT)}s.
-        
-        Context Data for this chunk:
-        - Emotions: ${emotionContext}
-        - Disturbances: ${disturbanceContext}
-        
-        Task: Briefly summarize the teaching interaction, student engagement, and any specific disturbances heard in this segment. 
-        Focus on clarity and pedagogical quality.
-        Output a short paragraph.
-        `;
-
-        return await fetchWithRetry(prompt, audioPart);
-    };
-
-    // 2. Synthesize God Report (No audio, just text)
-    const synthesizeGodReport = async (summaries, emotionTimeline, disturbanceTimeline, signalMetrics) => {
-        const prompt = `
-        Generate a Final Pedagogical God Report based on these sequential analysis summaries of a long classroom recording.
-        
-        CHUNK SUMMARIES (Chronological):
-        ${summaries.map((s, i) => `Chunk ${i + 1}: ${s}`).join('\n\n')}
-        
-        GLOBAL METRICS:
-        - Avg Pitch: ${Math.round(signalMetrics.avgPitch)}Hz
-        - Pace: ${Math.round(signalMetrics.estimatedPace)}bpm
-        - Total Emotions: ${emotionTimeline.length} segments analyzed
-        
-        Output strictly this JSON:
-        {
-            "interaction_summary": "Comprehensive summary of the entire session.",
-            "disturbance_conclusion": "Conclusion on how noise/interruptions evolved throughout the session.",
-            "metrics": {
-                "doubt_clarity_score": (1-10),
-                "explanation_quality_score": (1-10),
-                "interaction_understandability": (1-10)
-            },
-            "feedback": "Detailed pedagogical critique and recommendations."
-        }
-        `;
-
-        const jsonStr = await fetchWithRetry(prompt, null);
-        return JSON.parse(jsonStr);
-    };
-
-    // 3. Standard Single-Pass Report
-    const generateStandardReport = async (audioPart, duration, emotionTimeline, disturbanceTimeline, signalMetrics) => {
-        const emotionContext = JSON.stringify(emotionTimeline.map(s => ({ t: `${Math.round(s.start)}-${Math.round(s.end)}s`, e: s.emotion })));
-        const disturbanceContext = JSON.stringify(disturbanceTimeline.filter(d => d.hasDisturbance).map(d => ({ t: `${d.start}-${d.end}s`, events: d.events })));
-
-        const prompt = `
-        Analyze this classroom audio.
-        Duration: ${Math.round(duration)}s
-        
-        DATA:
-        - Emotion Timeline: ${emotionContext}
-        - Disturbance Timeline: ${disturbanceContext}
-        - Pitch: ${Math.round(signalMetrics.avgPitch)}Hz
-        - Pace: ${Math.round(signalMetrics.estimatedPace)}bpm
-        
-        TASK: Evaluate teaching quality, clarity, and engagement.
-        
-        Output strictly this JSON:
-        {
-            "interaction_summary": "1-sentence summary.",
-            "disturbance_conclusion": "Detailed conclusion about noise/disturbances.",
-            "metrics": {
-                "doubt_clarity_score": (1-10),
-                "explanation_quality_score": (1-10),
-                "interaction_understandability": (1-10)
-            },
-            "feedback": "Pedagogical critique."
-        }
-        `;
-
-        const jsonStr = await fetchWithRetry(prompt, audioPart);
-        return JSON.parse(jsonStr);
-    };
-
-    // Determine which dataset to show (Final Results OR Partial/Live Results)
-    const activeData = results || (status === 'processing' ? partialResults : null);
-
-    return (
-        <div>
-            {/* --- NAVBAR (Preserved) --- */}
-            <nav className="fixed top-0 left-0 w-full flex bg-black justify-between text-white z-20 shadow-lg">
-                <div className="left flex flex-row items-center p-2 sm:p-0">
-                    <img className="w-14 h-14 sm:w-16 sm:h-16 ms-4 mt-4 sm:ms-20 object-cover scale-180 origin-center" src={Logo2} alt="Logo" />
-                    <div className="name mt-0 sm:mt-7 mx-2 sm:mx-5 text-base sm:text-lg font-medium">Parikshak AI</div>
-                </div>
-
-                {/* Desktop Navigation */}
-                <div className="right hidden sm:flex flex-row justify-around items-center">
-                    {userRole !== 'teacher' && (
-                        <>
-                            <span className="mx-6 cursor-pointer" onClick={() => handleNavigation("/")}>Home</span>
-                            <span onClick={() => handleNavigation("/insights")} className="mx-6 cursor-pointer">Insights</span>
-                        </>
-                    )}
-                    <span onClick={() => handleNavigation('/textanalysis')} className="mx-6 cursor-pointer">Upload & Analyse</span>
-                    {userRole !== 'teacher' && (
-                        <span onClick={() => handleNavigation("/live")} className="mx-6 cursor-pointer">Live Monitor</span>
-                    )}
-                    <span onClick={() => handleNavigation("/audio")} className="mx-6 cursor-pointer font-bold text-[#24cfa6]">Audio Analysis</span>
-                    <span onClick={() => handleNavigation("/feedback")} className="mx-6 cursor-pointer">Feedback</span>
-                    {isUserLoggedIn ? (
-                        <img src={currentUser?.photoURL || "/fallback-avatar.png"} alt="User Profile" className="mx-10 w-10 h-10 rounded-full border border-white cursor-pointer" onClick={() => handleNavigation("/profile")} />
-                    ) : (
-                        <button className="mx-10 bg-[#24cfa6] h-9 w-28 rounded text-black font-medium" onClick={() => handleNavigation("/login")}>Sign In</button>
-                    )}
-                </div>
-
-                {/* Mobile Menu Button */}
-                <div className="flex items-center sm:hidden me-4">
-                    <button className="text-white text-2xl focus:outline-none" onClick={() => setIsMenuOpen(!isMenuOpen)}>
-                        {isMenuOpen ? "✕" : "☰"}
-                    </button>
-                </div>
-            </nav>
-
-            <div className="min-h-screen pt-24 p-6 md:p-12 flex flex-col items-center bg-black font-sans text-slate-100">
-                <div className="max-w-6xl w-full space-y-8">
-
-                    {/* Header */}
-                    <div className="text-center space-y-3">
-                        <div className="inline-flex items-center justify-center p-3 bg-slate-800 rounded-full mb-2">
-                            <GraduationCap className="w-8 h-8 text-[#24cfa6]" />
-                        </div>
-                        <h1 className="text-4xl font-bold text-white tracking-tight">
-                            Classroom Interaction Analyst
-                        </h1>
-                        <p className="text-slate-400 max-w-xl mx-auto">
-                            Powered by <strong>Audeering Wav2Vec2 (Streaming)</strong> and <strong>Gemini 2.5</strong>.
-                        </p>
-                    </div>
-
-                    {/* API Key Inputs (HIDDEN) */}
-                    {/* Keys are loaded from env but state is kept for logic to work */}
-
-                    {/* API Key Inputs */}
-
-
-                    {/* File Upload */}
-                    <div className={`
-                        relative border-2 border-dashed rounded-2xl p-12 transition-all duration-300 group
-                        ${file ? 'border-[#24cfa6] bg-slate-900' : 'border-slate-700 bg-slate-900 hover:border-[#24cfa6] hover:bg-slate-800'}
-                    `}>
-                        <input
-                            type="file"
-                            accept="audio/*,video/*"
-                            onChange={handleFileChange}
-                            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                        />
-                        <div className="flex flex-col items-center justify-center text-center pointer-events-none">
-                            {file ? (
-                                <>
-                                    <FileAudio className="w-16 h-16 text-[#24cfa6] mb-4 animate-bounce" />
-                                    <p className="text-lg font-medium text-slate-200">{file.name}</p>
-                                    <p className="text-sm text-slate-400 mt-1">{(file.size / 1024 / 1024).toFixed(2)} MB</p>
-                                    <audio src={audioUrl} controls className="mt-4 w-64 h-8 pointer-events-auto" />
-                                </>
-                            ) : (
-                                <>
-                                    <Upload className="w-16 h-16 text-slate-500 mb-4 group-hover:text-[#24cfa6] transition-colors" />
-                                    <p className="text-lg font-medium text-slate-300">Drop audio recording here</p>
-                                    <p className="text-sm text-slate-500 mt-1">Supports MP3, WAV, M4A</p>
-                                </>
-                            )}
-                        </div>
-                    </div>
-
-                    {/* Action Button */}
-                    <div className="flex justify-center flex-col items-center gap-2">
-                        <button
-                            onClick={runAnalysis}
-                            disabled={!file || status === 'processing'}
-                            className={`
-                                flex items-center gap-2 px-8 py-4 rounded-full font-bold text-lg shadow-lg transition-all transform hover:scale-105
-                                ${status === 'processing'
-                                    ? 'bg-slate-800 text-[#24cfa6] cursor-wait ring-2 ring-[#24cfa6]'
-                                    : 'bg-[#24cfa6] text-black hover:bg-[#1ea887] hover:shadow-[#24cfa6]/30'}
-                            `}
-                        >
-                            {status === 'processing' ? (
-                                <><Radio className="animate-pulse text-red-500" /> Analysis in Progress...</>
-                            ) : (
-                                <><Zap className="fill-current text-black" /> Analyze Recording</>
-                            )}
-                        </button>
-                        {file && file.size > 18 * 1024 * 1024 && (
-                            <div className="text-xs text-orange-400 flex items-center gap-1 font-semibold">
-                                <Layers className="w-3 h-3" />
-                                Large file mode: Analysis will be chunked
-                            </div>
-                        )}
-                    </div>
-
-                    {/* Logs Area */}
-                    {(status === 'processing' || logs.length > 0) && (
-                        <div className="bg-slate-900 text-green-400 font-mono text-sm p-4 rounded-xl overflow-hidden shadow-inner max-h-40 overflow-y-auto">
-                            {logs.map((log, i) => (
-                                <div key={i} className="mb-1 opacity-90 border-l-2 border-green-500 pl-2">{log}</div>
-                            ))}
-                            {status === 'processing' && <div className="animate-pulse pl-2 flex items-center gap-2"><span className="w-2 h-2 bg-green-500 rounded-full"></span> Live Stream Active...</div>}
-                        </div>
-                    )}
-
-                    {/* ACTIVE DASHBOARD (Shows Partial or Final Results) */}
-                    {activeData && (
-                        <div className="animate-fade-in space-y-8 pb-12">
-
-                            {/* SECTION 1: SIGNAL DASHBOARD */}
-                            {activeData.signal && (
-                                <div className="bg-slate-900 text-white p-6 md:p-8 rounded-3xl shadow-xl transition-all duration-500">
-                                    <h3 className="text-xl font-bold flex items-center gap-3 mb-6">
-                                        <Waves className="text-blue-400" />
-                                        Audio Signal Profile
-                                        {status === 'processing' && <span className="text-xs font-bold text-red-500 bg-red-500/10 border border-red-500 px-2 py-1 rounded-full animate-pulse">LIVE</span>}
-                                    </h3>
-
-                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                                        <div className="bg-slate-800 p-4 rounded-xl border border-slate-700">
-                                            <div className="flex justify-between items-center mb-2">
-                                                <span className="text-slate-400 text-xs uppercase font-bold tracking-wider">Avg Pitch</span>
-                                                <Mic2 className="w-4 h-4 text-purple-400" />
-                                            </div>
-                                            <div className="text-3xl font-mono font-bold text-purple-200">
-                                                {Math.round(activeData.signal.avgPitch)} <span className="text-sm text-purple-400">Hz</span>
-                                            </div>
-                                        </div>
-
-                                        <div className="bg-slate-800 p-4 rounded-xl border border-slate-700">
-                                            <div className="flex justify-between items-center mb-2">
-                                                <span className="text-slate-400 text-xs uppercase font-bold tracking-wider">Est. Pace</span>
-                                                <Gauge className="w-4 h-4 text-cyan-400" />
-                                            </div>
-                                            <div className="text-3xl font-mono font-bold text-cyan-200">
-                                                {Math.round(activeData.signal.estimatedPace)} <span className="text-sm text-cyan-400">bpm</span>
-                                            </div>
-                                        </div>
-
-                                        <div className="bg-gradient-to-br from-orange-900 to-orange-800 p-4 rounded-xl border border-orange-700">
-                                            <div className="flex justify-between items-center mb-2">
-                                                <span className="text-orange-300 text-xs uppercase font-bold tracking-wider">Disturbances</span>
-                                                <AlertTriangle className="w-4 h-4 text-orange-400" />
-                                            </div>
-                                            <div className="text-2xl font-bold text-orange-100">
-                                                {activeData.rawDisturbances && activeData.rawDisturbances.length > 0 ? activeData.rawDisturbances.length : (activeData.disturbanceTimeline.filter(d => d.hasDisturbance).length)} <span className="text-sm text-orange-400">events</span>
-                                            </div>
-                                            <div className="text-xs text-orange-300 mt-1">
-                                                Detected Segments
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
-
-                            {/* SECTION 2: EMOTION TIMELINE (Streaming Updates) */}
-                            <div className="bg-white p-8 rounded-3xl border border-slate-200 shadow-lg transition-all duration-300">
-                                <h3 className="text-xl font-bold flex items-center gap-3 mb-6 text-slate-800">
-                                    <Heart className="text-pink-500" />
-                                    Emotional Timeline
-                                    <span className="text-xs font-normal text-white bg-pink-500 px-2 py-1 rounded-md flex items-center gap-1">
-                                        {status === 'processing' ? <><Activity className="w-3 h-3 animate-spin" /> Live Stream</> : "Final Report"}
-                                    </span>
-                                </h3>
-
-                                {activeData.timeline && activeData.timeline.length > 0 ? (
-                                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 animate-pulse-once">
-                                        {activeData.timeline.map((seg, idx) => (
-                                            <div key={idx} className="bg-slate-50 border border-slate-100 rounded-xl p-4 flex flex-col items-center justify-center text-center transition-all hover:shadow-md hover:border-pink-200">
-                                                <div className="text-xs font-mono font-bold text-slate-400 mb-2 flex items-center gap-1">
-                                                    <Clock className="w-3 h-3" />
-                                                    {formatTime(seg.start)} - {formatTime(seg.end)}
-                                                </div>
-                                                <div className={`text-lg font-bold capitalize mb-1 ${seg.emotion.toLowerCase().includes('hap') ? 'text-green-600' :
-                                                    seg.emotion.toLowerCase().includes('ang') ? 'text-red-600' :
-                                                        seg.emotion.toLowerCase().includes('sad') ? 'text-blue-600' : 'text-slate-600'
-                                                    }`}>
-                                                    {seg.emotion}
-                                                </div>
-                                                <span className="text-[10px] text-slate-400 mt-1">Intensity: {Math.round(seg.confidence * 100)}%</span>
-                                            </div>
-                                        ))}
-                                        {status === 'processing' && (
-                                            <div className="bg-slate-50 border-2 border-dashed border-slate-200 rounded-xl p-4 flex flex-col items-center justify-center text-center opacity-50">
-                                                <Activity className="w-6 h-6 text-slate-300 animate-spin mb-2" />
-                                                <span className="text-xs text-slate-400">Analyzing next chunk...</span>
-                                            </div>
-                                        )}
-                                    </div>
-                                ) : (
-                                    <div className="text-center text-slate-400 py-8 bg-slate-50 rounded-xl border-dashed border-2 border-slate-200">
-                                        <div className="flex flex-col items-center gap-2">
-                                            <Activity className="w-8 h-8 text-slate-300 animate-pulse" />
-                                            <p>Waiting for first stream packet...</p>
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-
-                            {/* SECTION 3: DISTURBANCE TIMELINE */}
-                            <div className="bg-slate-900 p-8 rounded-3xl border border-slate-700 shadow-lg relative overflow-hidden">
-                                <div className="absolute top-0 right-0 p-4 opacity-5">
-                                    <Volume2 className="w-64 h-64 text-white" />
-                                </div>
-                                <h3 className="text-xl font-bold flex items-center gap-3 mb-6 text-white relative z-10">
-                                    <Volume2 className="text-orange-500" />
-                                    Disturbance Timeline
-                                    <span className="text-xs font-normal text-white bg-orange-600 px-2 py-1 rounded-md">Server Detected</span>
-                                </h3>
-
-                                {activeData.disturbanceTimeline && activeData.disturbanceTimeline.length > 0 ? (
-                                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 relative z-10">
-                                        {activeData.disturbanceTimeline.map((seg, idx) => (
-                                            <div key={idx} className={`
-                                                rounded-xl p-4 flex flex-col items-center justify-center text-center transition-all border-l-4
-                                                ${seg.hasDisturbance
-                                                    ? 'bg-orange-900/20 border-orange-500 shadow-sm'
-                                                    : 'bg-slate-800 border-green-500/50 opacity-70'}
-                                            `}>
-                                                <div className="text-xs font-mono font-bold text-slate-400 mb-2 flex items-center gap-1">
-                                                    <Clock className="w-3 h-3" />
-                                                    {formatTime(seg.start)} - {formatTime(seg.end)}
-                                                </div>
-
-                                                {seg.hasDisturbance ? (
-                                                    <>
-                                                        <div className="flex flex-wrap justify-center gap-1 mb-1">
-                                                            {seg.events.slice(0, 2).map((evt, i) => (
-                                                                <span key={i} className="text-[10px] font-bold uppercase bg-orange-200 text-orange-800 px-2 py-0.5 rounded-full">
-                                                                    {evt}
-                                                                </span>
-                                                            ))}
-                                                            {seg.events.length > 2 && (
-                                                                <span className="text-[10px] text-orange-600">+{seg.events.length - 2} more</span>
-                                                            )}
-                                                        </div>
-                                                        <div className="text-[10px] text-orange-400 mt-1">Disturbed</div>
-                                                    </>
-                                                ) : (
-                                                    <div className="text-sm font-medium text-green-600 flex items-center gap-1">
-                                                        <CheckCircle2 className="w-4 h-4" /> Clean
-                                                    </div>
-                                                )}
-                                            </div>
-                                        ))}
-                                    </div>
-                                ) : (
-                                    <p className="text-slate-400 italic">No disturbance data available yet.</p>
-                                )}
-                            </div>
-
-                            {/* SECTION 4: AI ANALYSIS (Only shown when done) */}
-                            {status === 'success' && activeData.ai && (
-                                <>
-                                    <div className="bg-[#24cfa6]/10 p-8 rounded-3xl border border-[#24cfa6]/20 shadow-sm">
-                                        <h3 className="text-xl font-bold flex items-center gap-3 mb-4 text-[#24cfa6]">
-                                            <AlertTriangle className="text-[#24cfa6]" />
-                                            Disturbance Analysis Conclusion
-                                        </h3>
-                                        <div className="space-y-4 text-slate-200">
-                                            <p className="font-medium leading-relaxed">{activeData.ai.disturbance_conclusion}</p>
-                                        </div>
-                                    </div>
-
-                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                                        <ScoreCard
-                                            title="Understandability"
-                                            score={activeData.ai.metrics.interaction_understandability}
-                                            icon={<BrainCircuit className="text-emerald-500" />}
-                                            color="text-emerald-400"
-                                            sub="Doubt Resolution Score"
-                                        />
-                                        <ScoreCard
-                                            title="Explanation Quality"
-                                            score={activeData.ai.metrics.explanation_quality_score}
-                                            icon={<BookOpen className="text-blue-500" />}
-                                            color="text-blue-400"
-                                            sub="Teacher Clarity"
-                                        />
-                                        <ScoreCard
-                                            title="Doubt Clarity"
-                                            score={activeData.ai.metrics.doubt_clarity_score}
-                                            icon={<HelpCircle className="text-amber-500" />}
-                                            color="text-amber-400"
-                                            sub="Student Articulation"
-                                        />
-                                    </div>
-
-                                    <div className="bg-slate-900 p-8 rounded-2xl border border-slate-700 shadow-sm">
-                                        <div className="flex items-start gap-4 mb-6">
-                                            <div className="p-3 bg-slate-800 rounded-lg">
-                                                <MessageCircle className="w-6 h-6 text-[#24cfa6]" />
-                                            </div>
-                                            <div>
-                                                <h3 className="text-xl font-bold text-white">Final Pedagogy Judgement</h3>
-                                                <p className="text-slate-400 text-sm mt-1">AI assessment of the teaching strategy</p>
-                                            </div>
-                                        </div>
-
-                                        <div className="space-y-4">
-                                            <div className="p-4 bg-slate-800 rounded-lg border-l-4 border-slate-600">
-                                                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1">Interaction Summary</span>
-                                                <p className="text-slate-300 italic">{activeData.ai.interaction_summary}</p>
-                                            </div>
-                                            <div className="p-4 bg-[#24cfa6]/10 rounded-lg border-l-4 border-[#24cfa6]">
-                                                <span className="text-xs font-bold text-[#24cfa6] uppercase tracking-wider block mb-1">Critique</span>
-                                                <p className="text-slate-200">{activeData.ai.feedback}</p>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </>
-                            )}
-
-                        </div>
-                    )}
-                </div>
-            </div>
-        </div>
+  const disturbanceCount = report?.disturbances?.length || 0;
+  const signalScores = useMemo(() => {
+    if (!signal || !audioStats) return [];
+    const paceScore = clamp(10 - Math.abs(Number(signal.estimatedPace) - 120) / 12, 1, 10);
+    const pauseScore = clamp(
+      4 + audioStats.pausesOver3s * 1.2 + Math.min(4, audioStats.longestPause) * 0.8,
+      1,
+      10
     );
-}
+    const noiseScore = clamp(10 - disturbanceCount * 1.5, 1, 10);
+    return [
+      {
+        label: "Pace control",
+        value: Number(paceScore.toFixed(1)),
+        icon: Gauge,
+        hint: `${Math.round(signal.estimatedPace)} bpm estimated`,
+      },
+      {
+        label: "Pause control",
+        value: Number(pauseScore.toFixed(1)),
+        icon: Timer,
+        hint: `${audioStats.pausesOver3s} pause(s) ≥ 3s`,
+      },
+      {
+        label: "Noise control",
+        value: Number(noiseScore.toFixed(1)),
+        icon: Volume2,
+        hint: `${disturbanceCount} disturbance segment(s)`,
+      },
+    ];
+  }, [signal, audioStats, disturbanceCount]);
 
-function ScoreCard({ title, score, icon, color, sub }) {
-    const getScoreColor = (s) => {
-        if (s >= 8) return "text-emerald-400";
-        if (s >= 5) return "text-amber-400";
-        return "text-red-400";
-    };
-
-    return (
-        <div className="bg-slate-900 p-6 rounded-2xl border border-slate-700 shadow-sm flex flex-col items-center text-center transform transition-all hover:-translate-y-1 hover:shadow-md">
-            <div className="mb-3 bg-slate-800 p-3 rounded-full">{icon}</div>
-            <h4 className="text-slate-400 font-medium text-sm uppercase tracking-wider">{title}</h4>
-            <div className={`text-5xl font-bold my-2 ${getScoreColor(score)}`}>
-                {score}<span className="text-2xl text-slate-500">/10</span>
+  return (
+    <div className="page page-glow">
+      <Navbar userRole={userRole} />
+      <main className="container-page pb-16">
+        <PageHeader
+          eyebrow="Audio analysis"
+          title="Check voice, pace and pauses"
+          description="A quick local signal check for speech/silence balance, pause inventory, pace and noise. For evidence-linked multimodal coaching, create a full lesson report."
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusPill tone="slate">Local signal check</StatusPill>
+              <StatusPill tone={aiEnabled ? "teal" : "amber"}>
+                <Sparkles className="h-3.5 w-3.5" /> {aiEnabled ? "Gemini connected" : "Demo report mode"}
+              </StatusPill>
+              {SERVER_URL ? (
+                <StatusPill tone="sky">
+                  <Server className="h-3.5 w-3.5" /> Backend configured
+                </StatusPill>
+              ) : null}
             </div>
-            <p className="text-xs font-semibold text-slate-400 bg-slate-800 px-3 py-1 rounded-full">{sub}</p>
+          }
+        />
+
+        <div className="grid gap-6 lg:grid-cols-3">
+          <div className="space-y-6 lg:col-span-2">
+            <div
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={handleDrop}
+              onClick={() => inputRef.current?.click()}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") inputRef.current?.click();
+              }}
+              className={cn(
+                "card flex cursor-pointer flex-col items-center justify-center border-2 border-dashed px-6 py-14 text-center transition",
+                file
+                  ? "border-teal-400 bg-teal-50/40 dark:border-teal-500/40 dark:bg-teal-500/5"
+                  : "hover:border-teal-300 hover:bg-slate-50 dark:hover:border-teal-500/40 dark:hover:bg-slate-900/60"
+              )}
+            >
+              <input
+                ref={inputRef}
+                type="file"
+                accept="audio/*,video/*"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+              <div className="rounded-2xl bg-teal-50 p-3 text-teal-700 dark:bg-teal-500/10 dark:text-teal-300">
+                {file ? <FileAudio className="h-7 w-7" /> : <UploadCloud className="h-7 w-7" />}
+              </div>
+              <p className="mt-4 text-base font-bold text-slate-900 dark:text-white">
+                {file ? file.name : "Drop an audio or video recording"}
+              </p>
+              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                {file ? formatBytes(file.size) : "MP3, WAV, M4A, MP4 — click to browse"}
+              </p>
+              {audioUrl ? (
+                <audio
+                  src={audioUrl}
+                  controls
+                  onClick={(event) => event.stopPropagation()}
+                  className="mt-5 w-full max-w-sm"
+                />
+              ) : null}
+            </div>
+
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <button
+                type="button"
+                onClick={analyze}
+                disabled={!file || status === "processing"}
+                className="btn btn-primary px-6"
+              >
+                {status === "processing" ? <Spinner /> : <Zap className="h-4 w-4" />}
+                {status === "processing" ? "Analysing…" : "Analyse recording"}
+              </button>
+              {file ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFile(null);
+                    setAudioUrl("");
+                    setStatus("idle");
+                    setReport(null);
+                    setSignal(null);
+                    setAudioStats(null);
+                    setWaveform(null);
+                    setCoachingCues([]);
+                    setLogs([]);
+                    setProgress(0);
+                  }}
+                  className="btn btn-ghost"
+                >
+                  <RefreshCw className="h-4 w-4" /> Clear
+                </button>
+              ) : null}
+            </div>
+
+            {status === "processing" || logs.length ? (
+              <div className="card p-5">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Processing log
+                  </p>
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    {progress}%
+                  </span>
+                </div>
+                <ProgressBar value={progress} className="mt-2" />
+                <div className="mt-4 max-h-40 space-y-1 overflow-y-auto rounded-xl bg-slate-950 p-3 font-mono text-xs text-emerald-300">
+                  {logs.map((log, index) => (
+                    <p key={`${log}-${index}`}>{log}</p>
+                  ))}
+                  {status === "processing" ? (
+                    <p className="flex items-center gap-2 text-emerald-400">
+                      <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" /> Working…
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
+            {error ? (
+              <p className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+                {error}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="space-y-6">
+            <div className="card p-6">
+              <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                <Waves className="h-4 w-4 text-sky-600 dark:text-sky-400" /> What we measure
+              </h2>
+              <ul className="mt-4 space-y-3 text-sm text-slate-600 dark:text-slate-400">
+                {[
+                  "Speech vs silence ratio",
+                  "Pause inventory: 0.5s, 1s, 3s+",
+                  "Approximate pitch and speaking pace",
+                  "Noise spikes and disturbance segments",
+                ].map((item) => (
+                  <li key={item} className="flex items-start gap-2">
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-teal-600 dark:text-teal-300" />
+                    {item}
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-relaxed text-slate-500 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400">
+                Local metrics are estimates. We do not score emotion or anger. Add a Gemini key for AI
+                interpretation, or deploy <code className="font-mono">server.py</code> and set{" "}
+                <code className="font-mono">VITE_AUDIO_SERVER_URL</code> for model-based streaming.
+              </p>
+            </div>
+
+            {signal ? (
+              <div className="card p-6">
+                <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                  <Gauge className="h-4 w-4 text-violet-600 dark:text-violet-400" /> Signal snapshot
+                </h2>
+                <div className="mt-4 space-y-4">
+                  <div>
+                    <div className="mb-1 flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      <span>Approx. pitch</span>
+                      <span className="text-slate-800 dark:text-slate-200">
+                        {Math.round(signal.avgPitch)} Hz
+                      </span>
+                    </div>
+                    <ProgressBar value={clamp(signal.avgPitch / 4, 0, 100)} tone="violet" />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      <span>Estimated pace</span>
+                      <span className="text-slate-800 dark:text-slate-200">
+                        {Math.round(signal.estimatedPace)} bpm
+                      </span>
+                    </div>
+                    <ProgressBar value={clamp((signal.estimatedPace - 60) / 1.4, 0, 100)} tone="sky" />
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                    <span>Duration</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">
+                      {formatClock(signal.duration)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                    <span>Segments analysed</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">
+                      {signal.buckets}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+          </div>
         </div>
-    );
-}
+
+        {waveform && audioStats ? (
+          <div className="mt-6 space-y-6">
+            <div className="grid gap-6 lg:grid-cols-3">
+              <div className="card p-6 lg:col-span-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                      <Waves className="h-4 w-4 text-teal-600 dark:text-teal-300" /> Voice waveform
+                    </h2>
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      Rose bands are pauses of 0.5 seconds or longer.
+                    </p>
+                  </div>
+                  <StatusPill tone="teal">Local signal</StatusPill>
+                </div>
+                <canvas ref={waveformRef} className="mt-4 h-32 w-full" />
+              </div>
+
+              <div className="card p-6">
+                <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                  <Timer className="h-4 w-4 text-violet-600 dark:text-violet-400" /> Pause inventory
+                </h2>
+                <div className="mt-4 grid grid-cols-2 gap-2">
+                  {[
+                    ["Pauses", audioStats.pauseCount],
+                    ["Longest", `${audioStats.longestPause.toFixed(1)}s`],
+                    ["3s+ pauses", audioStats.pausesOver3s],
+                    ["Average", `${audioStats.averagePause.toFixed(1)}s`],
+                  ].map(([label, value]) => (
+                    <div key={label} className="card-muted p-3">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        {label}
+                      </p>
+                      <p className="mt-1 text-lg font-black text-slate-900 dark:text-white">{value}</p>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-4">
+                  <div className="mb-1 flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    <span>Speech</span>
+                    <span>{Math.round(audioStats.speechRatio * 100)}%</span>
+                  </div>
+                  <ProgressBar value={audioStats.speechRatio * 100} tone="teal" />
+                  <div className="mt-2 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                    <span>Silence</span>
+                    <span>{Math.round((1 - audioStats.speechRatio) * 100)}%</span>
+                  </div>
+                  <p className="mt-3 text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+                    Pauses are detected from local silence thresholds, not yet aligned to individual questions.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="card p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                  <Sparkles className="h-4 w-4 text-amber-500" /> Local coaching cues
+                </h2>
+                <StatusPill tone="amber">Measured from pause profile</StatusPill>
+              </div>
+              <div className="mt-4 grid gap-3 lg:grid-cols-3">
+                {coachingCues.map((cue) => (
+                  <div key={cue.title} className="card-muted p-4">
+                    <p className="text-xs font-bold text-slate-900 dark:text-white">{cue.title}</p>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                      {cue.detail}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {status === "success" && report ? (
+          <div className="mt-8 space-y-6">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <MetricCard
+                label="Duration"
+                value={formatClock(signal?.duration || 0)}
+                hint="Analysed recording"
+                tone="teal"
+              />
+              <MetricCard
+                label="Avg. pitch"
+                value={Math.round(signal?.avgPitch || 0)}
+                suffix=" Hz"
+                hint="Approximate vocal pitch"
+                tone="violet"
+              />
+              <MetricCard
+                label="Pace"
+                value={Math.round(signal?.estimatedPace || 0)}
+                suffix=" bpm"
+                hint="Estimated speaking pace"
+                tone="sky"
+              />
+              <MetricCard
+                label="Disturbances"
+                value={disturbanceCount}
+                hint={disturbanceCount ? "Noise spikes detected" : "No major noise detected"}
+                tone={disturbanceCount ? "amber" : "emerald"}
+              />
+            </div>
+
+            <div className="grid gap-6 lg:grid-cols-3">
+              <div className="card p-6 lg:col-span-2">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                    <Activity className="h-4 w-4 text-rose-500" /> Energy &amp; delivery timeline
+                  </h2>
+                  <div className="flex flex-wrap gap-2">
+                    <StatusPill tone="slate">Heuristic tone labels</StatusPill>
+                    <StatusPill tone={report.demo ? "amber" : "teal"}>
+                      {report.demo ? "Demo report" : "AI report"}
+                    </StatusPill>
+                  </div>
+                </div>
+                <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  {report.timeline.slice(0, 18).map((segment, index) => (
+                    <div
+                      key={`${segment.start}-${index}`}
+                      className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/50"
+                    >
+                      <p className="flex items-center gap-1 font-mono text-[11px] font-bold text-slate-400">
+                        <Clock3 className="h-3 w-3" /> {formatClock(segment.start)} –{" "}
+                        {formatClock(segment.end)}
+                      </p>
+                      <p className="mt-1 text-sm font-bold capitalize text-slate-900 dark:text-white">
+                        {segment.emotion}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {segment.speaker || "Teacher"} · intensity{" "}
+                        {Math.round((Number(segment.confidence) || 0) * 100)}%
+                      </p>
+                    </div>
+                  ))}
+                </div>
+                {report.timeline.length === 0 ? (
+                  <EmptyState icon={Activity} title="No timeline segments" />
+                ) : null}
+              </div>
+
+              <div className="card p-6">
+                <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                  <Volume2 className="h-4 w-4 text-amber-500" /> Disturbances
+                </h2>
+                <div className="mt-4 space-y-2">
+                  {report.disturbances?.length ? (
+                    report.disturbances.slice(0, 8).map((disturbance, index) => (
+                      <div
+                        key={`${disturbance.start}-${index}`}
+                        className="flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs dark:border-amber-500/30 dark:bg-amber-500/10"
+                      >
+                        <span className="flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300">
+                          <AlertTriangle className="h-3.5 w-3.5" /> {disturbance.type}
+                        </span>
+                        <span className="font-mono text-amber-700 dark:text-amber-300">
+                          {formatClock(disturbance.start)} – {formatClock(disturbance.end)}
+                        </span>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="rounded-xl border border-teal-200 bg-teal-50 px-3 py-3 text-xs font-semibold text-teal-800 dark:border-teal-500/30 dark:bg-teal-500/10 dark:text-teal-300">
+                      No significant noise or interruptions detected.
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid gap-6 lg:grid-cols-3">
+              {signalScores.map((score) => (
+                <div key={score.label} className="card flex flex-col items-center p-6 text-center">
+                  <div className="rounded-xl bg-slate-100 p-3 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                    <score.icon className="h-5 w-5" />
+                  </div>
+                  <p className="mt-3 text-sm font-bold text-slate-900 dark:text-white">{score.label}</p>
+                  <ScoreRing
+                    value={Number(score.value) || 0}
+                    max={10}
+                    size={112}
+                    tone="stroke-teal-500 dark:stroke-teal-300"
+                  />
+                  <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">{score.hint}</p>
+                </div>
+              ))}
+            </div>
+            <p className="text-center text-xs text-slate-500 dark:text-slate-400">
+              These are signal-control scores only. Teacher clarity and student engagement need a transcript
+              with speaker diarization.
+            </p>
+
+            <div className="grid gap-6 lg:grid-cols-2">
+              <div className="card p-6">
+                <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                  <Mic2 className="h-4 w-4 text-sky-600 dark:text-sky-400" /> Interaction summary
+                </h2>
+                <p className="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                  {report.summary || report.interaction_summary || "No summary generated."}
+                </p>
+              </div>
+              <div className="card p-6">
+                <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                  <Sparkles className="h-4 w-4 text-teal-600 dark:text-teal-300" /> Coaching feedback
+                </h2>
+                <p className="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                  {report.feedback || "No feedback generated."}
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        <div className="card mt-8 flex flex-col gap-4 border-teal-200 p-6 sm:flex-row sm:items-center sm:justify-between dark:border-teal-500/30">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+              <Sparkles className="h-4 w-4 text-teal-600 dark:text-teal-300" /> Want evidence-linked coaching?
+            </h2>
+            <p className="mt-1 max-w-2xl text-sm text-slate-600 dark:text-slate-400">
+              Audio Analysis is a quick signal check. Upload the lesson in the full analyser to get transcript
+              evidence, visual events, one weekly goal and follow-up comparison in a single workspace.
+            </p>
+          </div>
+          <Link to="/textanalysis" className="btn btn-primary shrink-0">
+            Create full lesson report
+          </Link>
+        </div>
+      </main>
+      <AppFooter />
+    </div>
+  );
+};
 
 export default Audio;
+

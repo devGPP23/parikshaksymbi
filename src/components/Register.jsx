@@ -1,159 +1,152 @@
-import React, { useState } from "react";
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { Sparkles, UserPlus } from "lucide-react";
 import { useFirebase } from "../context/Firebase";
-import { useNavigate } from "react-router-dom";
+import { AuthShell, GoogleButton, PasswordField, RoleTabs } from "./auth/AuthShell";
+import { Spinner } from "./ui/Primitives";
 
-// Accept setUserRole as a prop for prop drilling
 const Register = ({ setUserRole }) => {
-  const firebase = useFirebase();
+  const { signupuser, loginWithGoogle, demoMode, backendMode, authProvider } = useFirebase();
   const navigate = useNavigate();
 
+  const [role, setRole] = useState("student");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState("student"); // Local state for UI toggle
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
-  // Helper function to update both local UI and Parent App state
   const handleRoleSelection = (selectedRole) => {
-    setRole(selectedRole);      // Updates the green border/highlight locally
-    setUserRole(selectedRole);  // Sends the value up to App.js (Prop Drilling)
-    setEmail(""); // Clear inputs
-    setPassword("");
+    setRole(selectedRole);
+    setUserRole(selectedRole);
+    setError("");
   };
 
-  const handlesubmit = async (e) => {
-    e.preventDefault();
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    setError("");
+
+    if (password !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+    if (password.length < 6) {
+      setError("Use a password with at least 6 characters.");
+      return;
+    }
+
+    setBusy(true);
     try {
-      await firebase.signupuser(email, password, role);
+      const result = await signupuser(email.trim(), password, role);
+      setUserRole(result?.user?.role || role);
       navigate("/");
-    } catch (error) {
-      console.error("Registration Error", error);
-      alert("Registration Failed: " + error.message);
+    } catch (err) {
+      setError(err?.message || "Unable to create your account.");
+    } finally {
+      setBusy(false);
     }
   };
 
   const handleGoogleSignup = async () => {
-    await firebase.loginWithGoogle();
-    navigate("/");
+    setBusy(true);
+    setError("");
+    try {
+      const result = await loginWithGoogle();
+      setUserRole(result?.user?.role || role);
+      navigate("/");
+    } catch (err) {
+      setError(err?.message || "Google sign-up failed.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
-    <div
-      className="min-h-screen flex items-center justify-center px-4"
-      style={{
-        background: "linear-gradient(135deg, #0d0d0d, #111418)",
-      }}
+    <AuthShell
+      title="Create your account"
+      subtitle="Start evaluating teaching with multimodal reports and practical coaching feedback."
+      footer={
+        <>
+          Already have an account?{" "}
+          <Link to="/login" className="font-semibold text-teal-700 hover:underline dark:text-teal-300">
+            Sign in
+          </Link>
+        </>
+      }
     >
-      <div
-        className="w-full max-w-md rounded-xl p-8 shadow-lg backdrop-blur-sm"
-        style={{
-          background: "rgba(255, 255, 255, 0.03)",
-          border: "1px solid rgba(255, 255, 255, 0.08)",
-        }}
-      >
-        <h2
-          className="text-3xl font-semibold text-center mb-8"
-          style={{ color: "#24CFA6" }}
-        >
-          Create Account
-        </h2>
-
-        {/* Role Selection Toggle */}
-        <div className="flex gap-2 mb-6">
-          <button
-            type="button"
-            onClick={() => handleRoleSelection("student")}
-            className={`flex-1 py-2 rounded-lg border transition-all font-medium text-sm ${role === "student"
-              ? "border-[#24CFA6] text-[#24CFA6] bg-[#24CFA6]/10"
-              : "border-gray-700 text-gray-500 hover:border-gray-500"
-              }`}
-          >
-            Student
-          </button>
-          <button
-            type="button"
-            onClick={() => handleRoleSelection("admin")}
-            className={`flex-1 py-2 rounded-lg border transition-all font-medium text-sm ${role === "admin"
-              ? "border-[#24CFA6] text-[#24CFA6] bg-[#24CFA6]/10"
-              : "border-gray-700 text-gray-500 hover:border-gray-500"
-              }`}
-          >
-            Admin
-          </button>
+      <div className="space-y-5">
+        <div>
+          <span className="label">I am joining as</span>
+          <RoleTabs role={role} onChange={handleRoleSelection} />
         </div>
 
-        <form className="space-y-6" onSubmit={handlesubmit}>
+        <form className="space-y-4" onSubmit={handleSubmit}>
           <div>
-            <label className="block mb-1 text-gray-300">
-              Email
+            <label htmlFor="register-email" className="label">
+              Email address
             </label>
             <input
-              onChange={(e) => setEmail(e.target.value)}
-              value={email}
+              id="register-email"
               type="email"
               required
-              className="w-full px-4 py-3 rounded-lg bg-black/20 text-white 
-                         border border-gray-700 outline-none transition
-                         focus:border-[#24CFA6] focus:shadow-[0_0_6px_#24CFA6]"
-              placeholder="email@example.com"
+              autoComplete="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="you@example.com"
+              className="input"
             />
           </div>
 
-          <div>
-            <label className="block mb-1 text-gray-300">Password</label>
-            <input
-              onChange={(e) => setPassword(e.target.value)}
-              value={password}
-              type="password"
-              required
-              className="w-full px-4 py-3 rounded-lg bg-black/20 text-white 
-                         border border-gray-700 outline-none transition
-                         focus:border-[#24CFA6] focus:shadow-[0_0_6px_#24CFA6]"
-              placeholder="********"
-            />
-          </div>
+          <PasswordField
+            id="register-password"
+            label="Password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            autoComplete="new-password"
+          />
 
-          <button
-            type="submit"
-            className="w-full py-3 font-semibold rounded-lg transition text-black"
-            style={{
-              background: "#24CFA6",
-              boxShadow: "0 0 10px rgba(36, 207, 166, 0.3)"
-            }}
-          >
-            Register as {role.charAt(0).toUpperCase() + role.slice(1)}
+          <PasswordField
+            id="register-confirm-password"
+            label="Confirm password"
+            value={confirmPassword}
+            onChange={(event) => setConfirmPassword(event.target.value)}
+            autoComplete="new-password"
+          />
+
+          {error ? (
+            <p className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+              {error}
+            </p>
+          ) : null}
+
+          <button type="submit" disabled={busy} className="btn btn-primary w-full py-3">
+            {busy ? <Spinner /> : <UserPlus className="h-4 w-4" />}
+            {busy ? "Creating account…" : `Create ${role} account`}
           </button>
         </form>
 
-        {role !== 'teacher' && (
-          <div className="mt-6">
-            <button
-              onClick={handleGoogleSignup}
-              type="button"
-              className="w-full py-3 flex items-center justify-center gap-3 rounded-lg 
-                       bg-white/10 text-white border border-gray-600 hover:bg-white/20 
-                       transition font-medium"
-            >
-              <img
-                src="https://www.svgrepo.com/show/475656/google-color.svg"
-                alt="google"
-                className="w-5 h-5"
-              />
-              Continue with Google
-            </button>
-          </div>
-        )}
+        {demoMode || backendMode ? (
+          <p className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-amber-300 bg-amber-50/60 px-4 py-3 text-center text-xs font-semibold text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+            <Sparkles className="h-3.5 w-3.5" />
+            {backendMode
+              ? "Your account will be stored in PostgreSQL with a bcrypt-hashed password."
+              : "Demo mode: any valid email and 6+ character password works."}
+          </p>
+        ) : null}
 
-        <p className="text-gray-400 text-center mt-6">
-          Already have an account?{" "}
-          <span
-            onClick={() => navigate("/login")}
-            className="cursor-pointer font-semibold"
-            style={{ color: "#24CFA6" }}
-          >
-            Login
-          </span>
-        </p>
+        {authProvider !== "backend" ? (
+          <>
+            <div className="relative py-1 text-center">
+              <span className="absolute inset-x-0 top-1/2 h-px bg-slate-200 dark:bg-slate-800" />
+              <span className="relative bg-slate-50 px-3 text-xs font-medium uppercase tracking-wider text-slate-400 dark:bg-slate-950">
+                or
+              </span>
+            </div>
+            <GoogleButton onClick={handleGoogleSignup} disabled={busy} label="Sign up with Google" />
+          </>
+        ) : null}
       </div>
-    </div>
+    </AuthShell>
   );
 };
 

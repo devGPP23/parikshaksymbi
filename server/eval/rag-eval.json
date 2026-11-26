@@ -1,0 +1,76 @@
+{
+  "version": "rag-eval-v1",
+  "description": "Small hand-labelled retrieval benchmark for the evidence-grounded teaching coach. Each expected keyword represents a classroom moment that should be retrievable for the rubric dimension.",
+  "cases": [
+    {
+      "id": "photosynthesis-strong",
+      "subject": "Photosynthesis",
+      "duration": 120,
+      "transcript": "Good morning everyone. Today we will learn how photosynthesis works. First, look at this example: plants use sunlight, water and carbon dioxide to make glucose. Why do plants need sunlight? I will wait three seconds for you to think. Now turn to your partner and discuss what happens when a plant gets no light. Good reasoning, thank you. Next we will practice for two minutes and then share ideas. How do you know that the leaf needs light? Explain your answer to the class. Remember, the first step is to identify the inputs and the next step is to explain the output.",
+      "expected": {
+        "wait_time": ["wait three seconds"],
+        "question_quality": ["why do plants", "how do you know", "explain your answer"],
+        "student_talk": ["partner", "discuss", "share ideas"],
+        "clarity": ["for example", "first step", "next step", "remember"],
+        "feedback_climate": ["good reasoning", "thank you"],
+        "pacing": ["next we will", "two minutes", "practice"]
+      }
+    },
+    {
+      "id": "fractions-direct",
+      "subject": "Fractions",
+      "duration": 90,
+      "transcript": "Today we will learn fractions. I will show you the rule. The answer is on the slide. Anyone? No? Okay. Copy this example into your notebook. Next we will do the worksheet. The first step is to find the common denominator. Remember to simplify at the end.",
+      "expected": {
+        "wait_time": ["anyone", "answer"],
+        "question_quality": ["anyone", "answer"],
+        "student_talk": ["copy", "notebook"],
+        "clarity": ["first step", "example", "remember"],
+        "feedback_climate": [],
+        "pacing": ["next we will", "worksheet"]
+      }
+    },
+    {
+      "id": "group-discussion",
+      "subject": "Biology discussion",
+      "duration": 130,
+      "transcript": "Yesterday we explored why leaves need light. Today, in pairs, discuss how a plant uses glucose. You have three minutes. I will wait five seconds after each question. Share your partner's idea with the class. How do you know that the plant stores energy? Good explanation, thank you. Next we will compare two leaves and write a summary.",
+      "expected": {
+        "wait_time": ["wait five seconds"],
+        "question_quality": ["why leaves", "how do you know"],
+        "student_talk": ["in pairs", "discuss", "share your partner"],
+        "clarity": ["compare two leaves", "summary"],
+        "feedback_climate": ["good explanation", "thank you"],
+        "pacing": ["next we will", "three minutes"]
+      }
+    },
+    {
+      "id": "worked-example",
+      "subject": "Algebra",
+      "duration": 100,
+      "transcript": "First, look at the example on the board. The first step is to identify the variable, and the next step is to solve the equation. Remember to check the units. Why does the unit matter? I will pause for three seconds. Now copy the worked example. Next we will try one problem together.",
+      "expected": {
+        "wait_time": ["pause for three seconds"],
+        "question_quality": ["why does the unit"],
+        "student_talk": [],
+        "clarity": ["example on the board", "first step", "next step", "remember"],
+        "feedback_climate": [],
+        "pacing": ["next we will", "one problem"]
+      }
+    },
+    {
+      "id": "feedback-focused",
+      "subject": "English",
+      "duration": 95,
+      "transcript": "Great reasoning, thank you for explaining your idea. That is exactly the step I wanted. Try the next part and build on your partner's answer. I will wait three seconds. How did you know the answer? Good, now explain the mistake you fixed. Next, share one improvement with the class.",
+      "expected": {
+        "wait_time": ["wait three seconds"],
+        "question_quality": ["how did you know", "explain the mistake"],
+        "student_talk": ["partner's answer", "share one improvement"],
+        "clarity": ["explain the mistake", "step I wanted"],
+        "feedback_climate": ["great reasoning", "thank you", "exactly the step", "good"],
+        "pacing": ["next, share"]
+      }
+    }
+  ]
+}

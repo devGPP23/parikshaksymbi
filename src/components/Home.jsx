@@ -1,194 +1,394 @@
-import React, { useState, useRef, useEffect } from 'react'
-import { useFirebase } from "../context/Firebase";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import Logo2 from "../pictures/Logo2.png"
-import useravatar from "../pictures/useravatar.jpg";
+import {
+  ArrowRight,
+  BarChart3,
+  BookOpenCheck,
+  BrainCircuit,
+  CheckCircle2,
+  Clock3,
+  Eye,
+  FileText,
+  GraduationCap,
+  LineChart,
+  Mic2,
+  ScanFace,
+  ShieldCheck,
+  Sparkles,
+  Star,
+  Waves,
+  Zap,
+} from "lucide-react";
+import Navbar, { AppFooter } from "./layout/Navbar";
+import { useFirebase } from "../context/Firebase";
+import { MetricCard, ProgressBar, ScoreRing, StatusPill } from "./ui/Primitives";
+import { getSampleReportPath } from "../lib/sample";
 
+const FEATURES = [
+  {
+    icon: ScanFace,
+    title: "Video behaviour analysis",
+    description:
+      "Tracks expression, gaze, posture and board work frame by frame to understand how the teacher holds attention.",
+    tone: "text-sky-700 bg-sky-50 dark:text-sky-300 dark:bg-sky-500/10",
+  },
+  {
+    icon: Waves,
+    title: "Deep audio forensics",
+    description:
+      "Measures pitch, pace, pauses and classroom noise, then separates teacher explanation from student interaction.",
+    tone: "text-violet-700 bg-violet-50 dark:text-violet-300 dark:bg-violet-500/10",
+  },
+  {
+    icon: FileText,
+    title: "Content and syllabus check",
+    description:
+      "Compares the lecture against a syllabus or reference PDF and highlights what was covered, skipped or rushed.",
+    tone: "text-teal-700 bg-teal-50 dark:text-teal-300 dark:bg-teal-500/10",
+  },
+  {
+    icon: BrainCircuit,
+    title: "Coaching, not just scoring",
+    description:
+      "Turns every metric into specific, actionable next steps that a teacher can apply in the very next class.",
+    tone: "text-amber-700 bg-amber-50 dark:text-amber-300 dark:bg-amber-500/10",
+  },
+  {
+    icon: BarChart3,
+    title: "Instructor insights",
+    description:
+      "Live dashboards show rating history, authenticity signals and AI reports across all saved evaluations.",
+    tone: "text-indigo-700 bg-indigo-50 dark:text-indigo-300 dark:bg-indigo-500/10",
+  },
+  {
+    icon: Zap,
+    title: "Real-time live monitor",
+    description:
+      "Uses the webcam to give instant gaze, emotion and movement nudges while a practice session is running.",
+    tone: "text-rose-700 bg-rose-50 dark:text-rose-300 dark:bg-rose-500/10",
+  },
+];
+
+const STEPS = [
+  {
+    icon: BookOpenCheck,
+    title: "Choose the context",
+    description: "Pick the instructor, subject and optional reference syllabus.",
+  },
+  {
+    icon: Mic2,
+    title: "Upload the lecture",
+    description: "Drop a video or audio recording and let the multimodal pipeline run.",
+  },
+  {
+    icon: LineChart,
+    title: "Act on the report",
+    description: "Review scores, timelines and coaching tips, then track progress over time.",
+  },
+];
+
+const STATS = [
+  { value: "3-in-1", label: "Video, audio and content analysis" },
+  { value: "40+", label: "Signals combined per evaluation" },
+  { value: "< 2 min", label: "To a usable coaching report" },
+  { value: "5-point", label: "Overall teaching quality score" },
+];
+
+const DashboardPreview = () => (
+  <div className="relative">
+    <div className="absolute -inset-4 -z-10 rounded-[2rem] bg-gradient-to-br from-teal-200/50 via-sky-100/40 to-transparent blur-2xl dark:from-teal-500/20 dark:via-sky-500/10" />
+    <div className="card overflow-hidden">
+      <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+        <div className="flex items-center gap-2">
+          <span className="h-2.5 w-2.5 rounded-full bg-rose-400" />
+          <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
+          <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
+          <span className="ml-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
+            Evaluation report
+          </span>
+        </div>
+        <StatusPill tone="teal">
+          <Sparkles className="h-3.5 w-3.5" /> AI ready
+        </StatusPill>
+      </div>
+
+      <div className="space-y-5 p-5">
+        <div className="flex items-center gap-4">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-900 text-sm font-bold text-white dark:bg-white dark:text-slate-900">
+            AS
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
+              Dr. Ananya Sharma
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Physics · Rotational motion</p>
+          </div>
+          <div className="flex items-center gap-1 rounded-lg bg-amber-50 px-2 py-1 text-xs font-bold text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
+            <Star className="h-3.5 w-3.5 fill-current" /> 4.5
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-3">
+          <div className="col-span-1 flex items-center justify-center rounded-2xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50">
+            <ScoreRing value={87} size={96} stroke={8} label="Quality" />
+          </div>
+          <div className="col-span-2 space-y-3">
+            {[
+              { label: "Engagement", value: 89, tone: "teal" },
+              { label: "Clarity", value: 91, tone: "sky" },
+              { label: "Body language", value: 84, tone: "violet" },
+            ].map((metric) => (
+              <div key={metric.label}>
+                <div className="mb-1 flex items-center justify-between text-[11px] font-semibold">
+                  <span className="text-slate-500 dark:text-slate-400">{metric.label}</span>
+                  <span className="text-slate-800 dark:text-slate-200">{metric.value}%</span>
+                </div>
+                <ProgressBar value={metric.value} tone={metric.tone} />
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Coaching highlight
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+            Strong board-to-speech balance. Add a three-second pause after questions to increase student
+            responses.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <StatusPill tone="teal">
+            <CheckCircle2 className="h-3.5 w-3.5" /> Syllabus 80%
+          </StatusPill>
+          <StatusPill tone="sky">
+            <Eye className="h-3.5 w-3.5" /> Focused
+          </StatusPill>
+          <StatusPill tone="amber">
+            <Clock3 className="h-3.5 w-3.5" /> 42 min
+          </StatusPill>
+        </div>
+      </div>
+    </div>
+
+    <div className="absolute -bottom-5 -left-4 hidden rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-lg sm:block dark:border-slate-800 dark:bg-slate-900">
+      <p className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+        <ShieldCheck className="h-4 w-4 text-teal-600 dark:text-teal-300" /> Analysis complete
+      </p>
+      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+        Multimodal report saved
+      </p>
+    </div>
+  </div>
+);
 
 const Home = ({ userRole }) => {
-    const [isMenuOpen, setIsMenuOpen] = useState(false);
-    const navigate = useNavigate();
-    const { isUserLoggedIn, currentUser } = useFirebase();
-    const videoRef = useRef(null);
+  const navigate = useNavigate();
+  const { demoMode } = useFirebase();
+  const [sampleBusy, setSampleBusy] = useState(false);
 
-    useEffect(() => {
-        if (videoRef.current) {
-            videoRef.current.playbackRate = 4.0;
-        }
-    }, []);
+  const openSampleReport = async () => {
+    setSampleBusy(true);
+    const path = await getSampleReportPath();
+    if (path) navigate(path);
+    else navigate("/insights");
+    setSampleBusy(false);
+  };
 
-    const toggleMenu = () => {
-        setIsMenuOpen(!isMenuOpen);
-    };
+  return (
+    <div className="page">
+      <div className="pointer-events-none absolute inset-x-0 top-0 -z-0 h-[620px] bg-gradient-to-b from-teal-50/80 via-sky-50/50 to-transparent dark:from-teal-950/30 dark:via-sky-950/20 dark:to-transparent" />
+      <div className="hero-grid pointer-events-none absolute inset-x-0 top-0 -z-0 h-[520px] opacity-60" />
+      <Navbar userRole={userRole} />
 
-    const handleNavigation = (path) => {
-        navigate(path);
-        if (isMenuOpen) {
-            setIsMenuOpen(false);
-        }
-    };
+      <main className="relative">
+        <section className="container-page pb-20 pt-14 lg:pt-20">
+          <div className="grid items-center gap-14 lg:grid-cols-2">
+            <div className="animate-fade-up">
+              <span className="eyebrow">
+                <Sparkles className="h-3.5 w-3.5" /> AI pedagogical coach
+              </span>
+              <h1 className="mt-5 text-4xl font-black leading-[1.05] tracking-tight text-slate-900 sm:text-5xl lg:text-6xl dark:text-white">
+                See what makes teaching{" "}
+                <span className="text-gradient">truly effective.</span>
+              </h1>
+              <p className="mt-6 max-w-xl text-lg leading-relaxed text-slate-600 dark:text-slate-400">
+                Parikshak AI watches, listens and reads a classroom session the way an expert mentor
+                would — then gives teachers a clear, practical report they can act on.
+              </p>
+              <div className="mt-8 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => navigate("/textanalysis")}
+                  className="btn btn-primary px-6 py-3.5 text-base"
+                >
+                  {userRole === "teacher" ? "Review my lecture" : "Start an evaluation"}
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={openSampleReport}
+                  disabled={sampleBusy}
+                  className="btn btn-secondary px-6 py-3.5 text-base"
+                >
+                  <Eye className="h-4 w-4" /> {sampleBusy ? "Opening…" : "View sample report"}
+                </button>
+              </div>
+              <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm text-slate-500 dark:text-slate-400">
+                <span className="flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 text-teal-600 dark:text-teal-300" /> No setup needed
+                </span>
+                <span className="flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 text-teal-600 dark:text-teal-300" /> Demo data included
+                </span>
+                {demoMode ? (
+                  <span className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-amber-500" /> Runs locally
+                  </span>
+                ) : null}
+              </div>
+            </div>
 
-    return (
-        <div>
-            <section className="w-full flex flex-col items-center justify-start bg-black text-white text-center pt-24 relative overflow-x-hidden min-h-screen">
+            <div className="animate-fade-up delay-200">
+              <DashboardPreview />
+            </div>
+          </div>
+        </section>
 
-                {/* Background Glows */}
-                <div className="absolute top-[-150px] right-[-50px] w-[350px] h-[350px] bg-[#24cfa6] rounded-full blur-[160px] opacity-70"></div>
-                <div className="absolute bottom-[-150px] left-[-150px] w-[350px] h-[350px] bg-[#24cfa6] rounded-full blur-[160px] opacity-70"></div>
+        <section className="border-y border-slate-200 bg-white/70 backdrop-blur dark:border-slate-800 dark:bg-slate-900/40">
+          <div className="container-page grid grid-cols-2 gap-6 py-10 lg:grid-cols-4">
+            {STATS.map((stat) => (
+              <div key={stat.label}>
+                <p className="text-2xl font-black tracking-tight text-slate-900 sm:text-3xl dark:text-white">
+                  {stat.value}
+                </p>
+                <p className="mt-1 text-xs font-medium text-slate-500 sm:text-sm dark:text-slate-400">
+                  {stat.label}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
 
-                <nav className="fixed top-0 left-0 w-full flex bg-transparent justify-between text-white z-20">
-                    <div className="left flex flex-row items-center p-2 sm:p-0">
-                        <img className="w-14 h-14 sm:w-16 sm:h-16 ms-4 mt-4 sm:ms-20 object-cover scale-180 origin-center" src={Logo2} alt="Logo" />
-                        <div className="name mt-0 sm:mt-7 mx-2 sm:mx-5 text-base sm:text-lg font-medium">Parikshak AI</div>
-                    </div>
+        <section className="container-page py-20">
+          <div className="mx-auto max-w-2xl text-center">
+            <span className="eyebrow">
+              <GraduationCap className="h-3.5 w-3.5" /> Complete feedback loop
+            </span>
+            <h2 className="mt-4 text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl dark:text-white">
+              One lecture in. A full coaching picture out.
+            </h2>
+            <p className="mt-3 text-base text-slate-600 dark:text-slate-400">
+              Six analysis layers work together so you never have to guess why a class worked or where it
+              lost momentum.
+            </p>
+          </div>
 
-                    {/* Desktop Navigation */}
-                    <div className="right hidden sm:flex flex-row justify-around items-center">
-                        {userRole !== 'teacher' && (
-                            <>
-                                <span className="mx-6 cursor-pointer" onClick={() => handleNavigation("/")}>Home</span>
-                                <span onClick={() => handleNavigation("/insights")} className="mx-6 cursor-pointer">Insights</span>
-                            </>
-                        )}
-
-                        <span onClick={() => handleNavigation('/textanalysis')} className="mx-6 cursor-pointer">Upload & Analyse</span>
-
-                        {userRole !== 'teacher' && (
-                            <span onClick={() => handleNavigation("/live")} className="mx-6 cursor-pointer">Live Monitor</span>
-                        )}
-
-
-
-                        <span onClick={() => handleNavigation("/feedback")} className="mx-6 cursor-pointer">Feedback</span>
-
-                        {isUserLoggedIn ? (
-                            currentUser?.photoURL ? (
-                                <img
-                                    src={currentUser.photoURL}
-                                    alt="User Profile"
-                                    className="mx-10 w-10 h-10 rounded-full border border-white cursor-pointer"
-                                    onClick={() => handleNavigation("/profile")}
-                                />
-                            ) : (
-                                <div
-                                    className="mx-10 w-10 h-10 rounded-full border border-white flex items-center justify-center cursor-pointer bg-zinc-800"
-                                    onClick={() => handleNavigation("/profile")}
-                                >
-                                    👤
-                                </div>
-                            )
-                        ) : (
-                            <button className="mx-10 bg-[#24cfa6] h-9 w-28 rounded text-black font-medium" onClick={() => handleNavigation("/login")}>
-                                Sign In
-                            </button>
-                        )}
-
-                    </div>
-
-                    {/* Mobile Menu Button */}
-                    <div className="flex items-center sm:hidden me-4">
-                        {isUserLoggedIn ? (
-                            <img src={currentUser?.photoURL || useravatar} className="w-8 h-8 rounded-full border border-white me-4 cursor-pointer" onClick={() => handleNavigation("/profile")} />
-                        ) : (
-                            <button className="bg-[#24cfa6] h-8 w-16 rounded text-black text-sm font-medium me-4" onClick={() => handleNavigation("/login")}>Sign In</button>
-                        )}
-                        <button className="text-white text-2xl focus:outline-none" onClick={toggleMenu}>
-                            {isMenuOpen ? (
-                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-6 h-6"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" /></svg>
-                            ) : (
-                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-6 h-6"><path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" /></svg>
-                            )}
-                        </button>
-                    </div>
-                </nav>
-
-                {/* Mobile Menu Dropdown */}
-                <div className={`fixed top-16 left-0 w-full bg-black/95 backdrop-blur-sm z-10 sm:hidden transition-all duration-300 ease-in-out ${isMenuOpen ? 'max-h-[500px] opacity-100' : 'max-h-0 opacity-0 overflow-hidden'}`}>
-                    <div className="flex flex-col items-center py-4 space-y-3">
-                        <span onClick={() => handleNavigation("/")} className="w-full text-center py-2 hover:bg-[#24cfa6]/20 cursor-pointer text-lg">Home</span>
-
-                        {userRole !== "teacher" && (
-                            <span onClick={() => handleNavigation("/insights")} className="w-full text-center py-2 hover:bg-[#24cfa6]/20 cursor-pointer text-lg">Insights</span>
-                        )}
-
-                        <span onClick={() => handleNavigation('/textanalysis')} className="w-full text-center py-2 hover:text-[#24cfa6] cursor-pointer text-lg transition-colors">Upload & Analyse</span>
-                        <span onClick={() => handleNavigation("/live")} className="w-full text-center py-2 hover:text-[#24cfa6] cursor-pointer text-lg transition-colors">Live Monitor</span>
-
-
-                        <span onClick={() => handleNavigation("/feedback")} className="w-full text-center py-2 hover:text-[#24cfa6] cursor-pointer text-lg transition-colors">Feedback</span>
-                    </div>
+          <div className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {FEATURES.map((feature) => (
+              <article
+                key={feature.title}
+                className="card group p-6 transition duration-300 hover:-translate-y-1 hover:border-teal-300 hover:shadow-md dark:hover:border-teal-500/40"
+              >
+                <div className={`inline-flex rounded-xl p-2.5 ${feature.tone}`}>
+                  <feature.icon className="h-5 w-5" />
                 </div>
+                <h3 className="mt-4 text-base font-bold text-slate-900 dark:text-white">
+                  {feature.title}
+                </h3>
+                <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
+                  {feature.description}
+                </p>
+              </article>
+            ))}
+          </div>
+        </section>
 
-                {/* Hero Section Container */}
-                <div className="flex flex-col-reverse md:flex-row items-center justify-center w-full max-w-[90rem] px-4 mt-8 md:mt-12 gap-10 md:gap-16 z-10">
-
-                    {/* Left: Video Demo */}
-                    <div className="w-full md:w-[60%] flex justify-center md:justify-start animate-fade-in-up">
-                        <div className="relative rounded-2xl p-[1px] bg-gradient-to-r from-[#24cfa6]/50 via-cyan-900/30 to-black/0 shadow-[0_0_80px_rgba(36,207,166,0.15)] hover:shadow-[0_0_100px_rgba(36,207,166,0.3)] transition-all duration-500 group">
-                            {/* Inner Mask for smoother blend */}
-                            <div className="absolute inset-0 bg-black/40 rounded-2xl pointer-events-none"></div>
-
-                            <div className="w-full h-[400px] bg-black/50 rounded-xl border border-white/5 flex flex-col items-center justify-center relative z-10 backdrop-blur-sm">
-                                <div className="text-[#24cfa6] text-6xl mb-4">
-                                    ▶
-                                </div>
-                                <h3 className="text-white text-xl font-bold mb-2">Platform Demo</h3>
-                                <p className="text-slate-400 text-sm max-w-xs text-center">
-                                    Watch how Parikshak AI evaluates teaching performance in real-time
-                                </p>
-                            </div>
-
-                            <div className="absolute bottom-4 right-4 bg-black/80 backdrop-blur-md px-3 py-1.5 rounded-full text-xs font-mono text-[#24cfa6] border border-[#24cfa6]/20 flex items-center gap-2 z-20">
-                                <span className="animate-pulse w-2 h-2 rounded-full bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.5)]"></span>
-                                Live Demo (Preview)
-                            </div>
-                        </div>
+        <section className="container-page pb-20">
+          <div className="card overflow-hidden">
+            <div className="grid lg:grid-cols-2">
+              <div className="p-8 sm:p-10">
+                <span className="eyebrow">How it works</span>
+                <h2 className="mt-4 text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+                  Three steps to a better next class
+                </h2>
+                <div className="mt-8 space-y-6">
+                  {STEPS.map((step, index) => (
+                    <div key={step.title} className="flex gap-4">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-sm font-black text-white dark:bg-teal-400 dark:text-slate-950">
+                        {index + 1}
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">{step.title}</h3>
+                        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                          {step.description}
+                        </p>
+                      </div>
                     </div>
-
-                    {/* Right: Text Content */}
-                    <div className="w-full md:w-[40%] text-center md:text-left space-y-8 pl-4">
-                        <span className="text-5xl md:text-6xl font-bold leading-tight block text-white">
-                            We help you <span className="bg-clip-text text-transparent bg-gradient-to-r from-[#24cfa6] to-cyan-400">evaluate</span> <br />
-                            what makes teaching <br />
-                            truly <span className="italic font-serif bg-clip-text text-transparent bg-gradient-to-r from-[#24cfa6] to-cyan-400">effective</span>.
-                        </span>
-
-                        <div className="text-slate-300 text-lg md:text-xl leading-relaxed">
-                            Use smart evaluation tools to <br className="hidden md:block" />
-                            <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#24cfa6] to-cyan-400 font-bold">elevate teacher performance</span><br className="hidden md:block" />
-                            and create better educational experiences <br className="hidden md:block" />
-                            for students.
-                        </div>
-
-                        <button
-                            onClick={() => handleNavigation("/textanalysis")}
-                            className="px-8 py-3.5 text-black bg-gradient-to-r from-[#24cfa6] to-cyan-500 hover:from-[#1ea887] hover:to-cyan-600 rounded-lg text-lg font-bold shadow-[0_0_25px_rgba(36,207,166,0.3)] hover:shadow-[0_0_40px_rgba(36,207,166,0.5)] transition-all transform hover:-translate-y-1"
-                        >
-                            {userRole === "teacher" ? "Review Submissions" : "Evaluate Your Teacher Effectively"}
-                        </button>
-                    </div>
+                  ))}
                 </div>
-
-                {/* Milestones */}
-                <div className="bottom w-full py-16 mt-20 mb-10 bg-slate-900/30 border-y border-white/5 backdrop-blur-sm">
-                    <div className="mileStones flex flex-wrap justify-center gap-16 md:gap-32">
-                        <div className="mileStone text-center transform hover:scale-105 transition-transform duration-300">
-                            <h2 className="text-5xl font-bold bg-clip-text text-transparent bg-gradient-to-br from-[#24cfa6] to-cyan-500 mb-2">20k+</h2>
-                            <p className="text-lg text-slate-300 font-medium tracking-wide">Videos Evaluated</p>
-                        </div>
-                        <div className="mileStone text-center transform hover:scale-105 transition-transform duration-300">
-                            <h2 className="text-5xl font-bold bg-clip-text text-transparent bg-gradient-to-br from-[#24cfa6] to-cyan-500 mb-2">20+</h2>
-                            <p className="text-lg text-slate-300 font-medium tracking-wide">Instructor Ratings</p>
-                        </div>
-                        <div className="mileStone text-center transform hover:scale-105 transition-transform duration-300">
-                            <h2 className="text-5xl font-bold bg-clip-text text-transparent bg-gradient-to-br from-[#24cfa6] to-cyan-500 mb-2">65k+</h2>
-                            <p className="text-lg text-slate-300 font-medium tracking-wide">Students Support</p>
-                        </div>
-                    </div>
+                <button
+                  type="button"
+                  onClick={() => navigate("/textanalysis")}
+                  className="btn btn-primary mt-8"
+                >
+                  Open the analyser <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="relative flex items-center justify-center border-t border-slate-200 bg-slate-50 p-8 lg:border-l lg:border-t-0 dark:border-slate-800 dark:bg-slate-950/50">
+                <div className="w-full max-w-sm space-y-3">
+                  <MetricCard label="Engagement" value="89" suffix="/100" tone="teal" hint="Gestures + focus" />
+                  <MetricCard label="Clarity" value="91" suffix="/100" tone="sky" hint="Speech + examples" />
+                  <MetricCard
+                    label="Syllabus coverage"
+                    value="80"
+                    suffix="%"
+                    tone="amber"
+                    hint="Compared with reference"
+                  />
+                  <div className="flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 p-3 text-xs font-semibold text-teal-800 dark:border-teal-500/30 dark:bg-teal-500/10 dark:text-teal-300">
+                    <Zap className="h-4 w-4" /> Coaching tip generated automatically
+                  </div>
                 </div>
-            </section>
-        </div >
-    )
-}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="container-page pb-8">
+          <div className="relative overflow-hidden rounded-3xl bg-slate-900 px-6 py-12 text-center sm:px-12 dark:bg-slate-900">
+            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(35rem_18rem_at_50%_0%,rgba(45,212,191,0.22),transparent)]" />
+            <div className="relative">
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-semibold uppercase tracking-widest text-teal-200">
+                <Sparkles className="h-3.5 w-3.5" /> Start today
+              </span>
+              <h2 className="mx-auto mt-5 max-w-2xl text-3xl font-black tracking-tight text-white sm:text-4xl">
+                Better teaching starts with better feedback.
+              </h2>
+              <p className="mx-auto mt-3 max-w-xl text-sm leading-relaxed text-slate-300">
+                Run your first evaluation in demo mode, then connect your own Firebase and Gemini keys when
+                you are ready to go live.
+              </p>
+              <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => navigate("/textanalysis")}
+                  className="btn bg-teal-400 text-slate-950 hover:bg-teal-300"
+                >
+                  <BookOpenCheck className="h-4 w-4" /> Upload a lecture
+                </button>
+
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <AppFooter />
+    </div>
+  );
+};
 
 export default Home;

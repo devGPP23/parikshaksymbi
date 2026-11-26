@@ -1,0 +1,51 @@
+name: parikshak
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: parikshak-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: parikshak
+      POSTGRES_USER: parikshak
+      POSTGRES_PASSWORD: parikshak_dev_password
+    ports:
+      # Host port 5436 avoids other local PostgreSQL/Docker projects.
+      - "5436:5432"
+    volumes:
+      - parikshak_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U parikshak -d parikshak"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  api:
+    build:
+      context: ./server
+    container_name: parikshak-api
+    restart: unless-stopped
+    environment:
+      PORT: 4000
+      DATABASE_URL: postgres://parikshak:parikshak_dev_password@db:5432/parikshak
+      # Change this in production.
+      JWT_SECRET: parikshak-dev-secret-change-me
+      CORS_ORIGIN: http://localhost:5173,http://127.0.0.1:5173
+      COOKIE_SECURE: "false"
+      # Optional: server-side Gemini for the evidence-grounded coach.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}
+      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-gemini-embedding-001}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      SARVAM_TTS_MODEL: ${SARVAM_TTS_MODEL:-bulbul:v3}
+      SARVAM_TTS_SPEAKER: ${SARVAM_TTS_SPEAKER:-priya}
+      SARVAM_STT_MODEL: ${SARVAM_STT_MODEL:-saaras:v4}
+      SARVAM_STT_MODE: ${SARVAM_STT_MODE:-transcribe}
+    ports:
+      - "4000:4000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  parikshak_pgdata:

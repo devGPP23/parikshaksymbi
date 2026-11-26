@@ -1,163 +1,162 @@
-import React, { useState } from "react";
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { KeyRound, LogIn, Sparkles } from "lucide-react";
 import { useFirebase } from "../context/Firebase";
-import { useNavigate } from "react-router-dom";
+import { AuthShell, GoogleButton, PasswordField, RoleTabs } from "./auth/AuthShell";
+import { Spinner } from "./ui/Primitives";
 
-// Accept setUserRole prop for prop drilling
 const Login = ({ setUserRole }) => {
-  const firebase = useFirebase();
+  const { loginuser, loginWithGoogle, demoMode, backendMode, authProvider, isUserLoggedIn } =
+    useFirebase();
   const navigate = useNavigate();
 
+  const storedRole = window.localStorage.getItem("userRole");
+  const [role, setRole] = useState(["student", "teacher", "admin"].includes(storedRole) ? storedRole : "student");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState("student"); // Local state for UI selection
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
-  // Syncs the local selection with the global App state
   const handleRoleSelection = (selectedRole) => {
     setRole(selectedRole);
-    setUserRole(selectedRole); // Update state in App.js
-    setEmail(""); // Clear inputs on switch
-    setPassword("");
+    setUserRole(selectedRole);
+    setError("");
   };
 
-  const handlesubmit = async (e) => {
-    e.preventDefault();
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
     try {
-      await firebase.loginuser(email, password, role);
+      const result = await loginuser(email.trim(), password, role);
+      setUserRole(result?.user?.role || role);
       navigate("/");
-    } catch (error) {
-      console.error("Login Error:", error);
-      alert("Login Failed: " + error.message);
+    } catch (err) {
+      setError(err?.message || "Unable to sign in. Please check your credentials.");
+    } finally {
+      setBusy(false);
     }
   };
 
   const handleGoogleLogin = async () => {
-    await firebase.loginWithGoogle();
-    navigate("/");
+    setBusy(true);
+    setError("");
+    try {
+      const result = await loginWithGoogle();
+      setUserRole(result?.user?.role || role);
+      navigate("/");
+    } catch (err) {
+      setError(err?.message || "Google sign-in failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const fillDemo = () => {
+    setEmail("demo@parikshak.ai");
+    setPassword("demo123");
+    setError("");
   };
 
   return (
-    <div
-      className="min-h-screen flex items-center justify-center px-4"
-      style={{
-        background: "linear-gradient(135deg, #0d0d0d, #111418)",
-      }}
+    <AuthShell
+      title="Welcome back"
+      subtitle="Sign in to save reviews and keep your evaluation history in one place."
+      footer={
+        <>
+          Don&apos;t have an account?{" "}
+          <Link to="/signup" className="font-semibold text-teal-700 hover:underline dark:text-teal-300">
+            Create one
+          </Link>
+        </>
+      }
     >
-      <div
-        className="w-full max-w-md rounded-xl p-8 shadow-lg backdrop-blur-sm"
-        style={{
-          background: "rgba(255, 255, 255, 0.03)",
-          border: "1px solid rgba(255, 255, 255, 0.08)",
-        }}
-      >
-        <h2
-          className="text-3xl font-semibold text-center mb-8"
-          style={{ color: "#24CFA6" }}
-        >
-          Login
-        </h2>
+      {isUserLoggedIn ? (
+        <div className="mb-4 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-800 dark:border-teal-500/30 dark:bg-teal-500/10 dark:text-teal-300">
+          You are already signed in. Signing in again will switch accounts.
+        </div>
+      ) : null}
 
-        {/* Role Selection */}
-        {/* Role Selection */}
-        <div className="flex gap-2 mb-6">
-          <button
-            type="button"
-            onClick={() => handleRoleSelection("student")}
-            className={`flex-1 py-2 rounded-lg border transition-all font-medium text-sm ${role === "student"
-              ? "border-[#24CFA6] text-[#24CFA6] bg-[#24CFA6]/10"
-              : "border-gray-700 text-gray-500 hover:border-gray-500"
-              }`}
-          >
-            Student
-          </button>
-          <button
-            type="button"
-            onClick={() => handleRoleSelection("admin")}
-            className={`flex-1 py-2 rounded-lg border transition-all font-medium text-sm ${role === "admin"
-              ? "border-[#24CFA6] text-[#24CFA6] bg-[#24CFA6]/10"
-              : "border-gray-700 text-gray-500 hover:border-gray-500"
-              }`}
-          >
-            Admin
-          </button>
+      <div className="space-y-5">
+        <div>
+          <span className="label">I am signing in as</span>
+          <RoleTabs role={role} onChange={handleRoleSelection} />
         </div>
 
-        <form className="space-y-6" onSubmit={handlesubmit}>
+        <form className="space-y-4" onSubmit={handleSubmit}>
           <div>
-            <label className="block mb-1 text-gray-300">
-              Email
+            <label htmlFor="login-email" className="label">
+              Email address
             </label>
             <input
-              onChange={(e) => setEmail(e.target.value)}
-              value={email}
+              id="login-email"
               type="email"
               required
-              className="w-full px-4 py-3 rounded-lg bg-black/20 text-white 
-                         border border-gray-700 outline-none transition
-                         focus:border-[#24CFA6] focus:shadow-[0_0_6px_#24CFA6]"
-              placeholder="email@example.com"
+              autoComplete="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="you@example.com"
+              className="input"
             />
           </div>
 
-          <div>
-            <label className="block mb-1 text-gray-300">Password</label>
-            <input
-              onChange={(e) => setPassword(e.target.value)}
-              value={password}
-              type="password"
-              required
-              className="w-full px-4 py-3 rounded-lg bg-black/20 text-white 
-                         border border-gray-700 outline-none transition
-                         focus:border-[#24CFA6] focus:shadow-[0_0_6px_#24CFA6]"
-              placeholder="********"
-            />
-          </div>
+          <PasswordField
+            id="login-password"
+            label="Password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
 
-          <button
-            type="submit"
-            className="w-full py-3 font-semibold rounded-lg transition text-black"
-            style={{
-              background: "#24CFA6",
-              boxShadow: "0 0 6px #00e676",
-            }}
-          >
-            Login as {role.charAt(0).toUpperCase() + role.slice(1)}
+          {error ? (
+            <p className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+              {error}
+            </p>
+          ) : null}
+
+          <button type="submit" disabled={busy} className="btn btn-primary w-full py-3">
+            {busy ? <Spinner /> : <LogIn className="h-4 w-4" />}
+            {busy ? "Signing in…" : `Sign in as ${role}`}
           </button>
         </form>
 
-        {/* Google Login - Only for Students */}
-        {role !== 'teacher' && (
-          <div className="mt-6">
-            <button
-              onClick={handleGoogleLogin}
-              type="button"
-              className="w-full py-3 flex items-center justify-center gap-3 rounded-lg 
-                       bg-white/10 text-white border border-gray-600 hover:bg-white/20 
-                       transition font-medium"
-            >
-              <img
-                src="https://www.svgrepo.com/show/475656/google-color.svg"
-                alt="google"
-                className="w-5 h-5"
-              />
-              Continue with Google
-            </button>
-          </div>
-        )}
+        {demoMode || backendMode ? (
+          <button
+            type="button"
+            onClick={fillDemo}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-amber-300 bg-amber-50/60 px-4 py-3 text-xs font-semibold text-amber-800 transition hover:bg-amber-50 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            {backendMode
+              ? "Use seeded demo account: demo@parikshak.ai / demo123"
+              : "Demo mode: use any email and a 6+ character password"}
+          </button>
+        ) : null}
 
-        {role !== 'teacher' && (
-          <p className="text-gray-400 text-center mt-6">
-            Don’t have an account?{" "}
-            <span
-              onClick={() => navigate("/signup")}
-              className="cursor-pointer font-semibold"
-              style={{ color: "#24CFA6" }}
-            >
-              Register
-            </span>
+        {authProvider !== "backend" ? (
+          <>
+            <div className="relative py-1 text-center">
+              <span className="absolute inset-x-0 top-1/2 h-px bg-slate-200 dark:bg-slate-800" />
+              <span className="relative bg-slate-50 px-3 text-xs font-medium uppercase tracking-wider text-slate-400 dark:bg-slate-950">
+                or
+              </span>
+            </div>
+            <GoogleButton onClick={handleGoogleLogin} disabled={busy} label="Continue with Google" />
+          </>
+        ) : null}
+
+        {backendMode ? (
+          <p className="flex items-center justify-center gap-2 text-center text-xs text-slate-500 dark:text-slate-400">
+            <KeyRound className="h-3.5 w-3.5" /> Connected to PostgreSQL auth API. Use the seeded demo,
+            teacher@parikshak.ai / teacher123, or admin@parikshak.ai / admin123.
           </p>
-        )}
+        ) : demoMode ? (
+          <p className="flex items-center justify-center gap-2 text-center text-xs text-slate-500 dark:text-slate-400">
+            <KeyRound className="h-3.5 w-3.5" /> Firebase keys are not configured, so this is a local demo
+            session.
+          </p>
+        ) : null}
       </div>
-    </div>
+    </AuthShell>
   );
 };
 
