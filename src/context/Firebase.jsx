@@ -179,6 +179,8 @@ export const FirebaseProvider = ({ children }) => {
 
   const addTeacher = useCallback(async (teacherData) => addTeacherRecord(teacherData), []);
 
+  const currentUser = isBackendEnabled ? backendUser : isFirebaseEnabled ? firebaseUser : demoUser;
+
   const updateDisplayName = useCallback(
     async (name) => {
       const clean = String(name || "").trim();
@@ -198,7 +200,6 @@ export const FirebaseProvider = ({ children }) => {
     [demoUser, setDemoSession, currentUser]
   );
 
-  const currentUser = isBackendEnabled ? backendUser : isFirebaseEnabled ? firebaseUser : demoUser;
   const value = useMemo(
     () => ({
       currentUser,
