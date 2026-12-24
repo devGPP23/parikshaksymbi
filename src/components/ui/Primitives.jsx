@@ -45,10 +45,10 @@ export const Spinner = ({ className = "h-4 w-4" }) => (
 );
 
 export const PageHeader = ({ eyebrow, title, description, actions, children }) => (
-  <div className="flex flex-col gap-6 pb-8 pt-10 sm:pt-14 lg:flex-row lg:items-end lg:justify-between">
+  <div className="flex flex-col gap-6 pb-8 pt-10 sm:pt-12 lg:flex-row lg:items-end lg:justify-between">
     <div className="max-w-2xl">
       {eyebrow ? <span className="eyebrow">{eyebrow}</span> : null}
-      <h1 className="mt-4 text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl dark:text-white">
+      <h1 className="font-editorial mt-4 text-4xl font-normal leading-[1.08] tracking-tight text-slate-900 sm:text-5xl dark:text-white">
         {title}
       </h1>
       {description ? (

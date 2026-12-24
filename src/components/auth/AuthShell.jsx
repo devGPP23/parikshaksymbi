@@ -1,46 +1,58 @@
 import { Link } from "react-router-dom";
 import { ArrowLeft, CheckCircle2, Eye, EyeOff, ShieldCheck, Sparkles } from "lucide-react";
 import Logo from "../../pictures/Logo2.png";
+import HeroDusk from "../../pictures/hero-dusk.jpg";
 import { ThemeToggle, cn } from "../ui/Primitives";
 import { useState } from "react";
 
 export const AuthShell = ({ title, subtitle, children, footer, sideTitle, sideCopy, points }) => (
-  <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+  <div className="min-h-screen bg-[#f7f6f2] text-slate-900 dark:bg-[#07090f] dark:text-slate-100">
     <div className="grid min-h-screen lg:grid-cols-2">
-      <aside className="relative hidden overflow-hidden bg-slate-900 p-10 text-white lg:flex lg:flex-col lg:justify-between">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(40rem_28rem_at_20%_0%,rgba(45,212,191,0.25),transparent),radial-gradient(30rem_24rem_at_90%_80%,rgba(56,189,248,0.18),transparent)]" />
+      <aside className="relative hidden overflow-hidden bg-[#07090f] p-10 text-white lg:flex lg:flex-col lg:justify-between">
+        <img
+          src={HeroDusk}
+          alt=""
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-left opacity-65"
+        />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#07090f]/75 via-[#07090f]/45 to-[#07090f]/90" />
         <div className="relative">
           <Link to="/" className="inline-flex items-center gap-3">
-            <span className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-xl bg-black ring-1 ring-white/10">
+            <span className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl bg-black ring-1 ring-white/20">
               <img src={Logo} alt="" className="h-full w-full object-cover" />
             </span>
             <span className="flex flex-col leading-tight">
-              <span className="text-base font-bold">Parikshak AI</span>
-              <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-slate-400">
+              <span className="text-base font-bold">
+                Parikshak<span className="font-editorial ml-1 text-lg font-normal italic">AI</span>
+              </span>
+              <span className="text-[10px] font-medium uppercase tracking-[0.2em] text-white/60">
                 Teaching intelligence
               </span>
             </span>
           </Link>
 
           <div className="mt-20 max-w-md">
-            <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-semibold uppercase tracking-widest text-teal-200">
+            <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3.5 py-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-200 backdrop-blur-md">
               <Sparkles className="h-3.5 w-3.5" /> Pedagogical coach
             </span>
-            <h2 className="mt-5 text-4xl font-black leading-tight tracking-tight">
-              {sideTitle || "Feedback that helps teachers grow."}
+            <h2 className="font-editorial mt-5 text-5xl font-normal leading-[1.06] tracking-tight text-white">
+              {sideTitle || (
+                <>
+                  Feedback that helps teachers <span className="italic text-amber-100">grow.</span>
+                </>
+              )}
             </h2>
-            <p className="mt-4 text-sm leading-relaxed text-slate-300">
+            <p className="mt-4 text-sm leading-relaxed text-white/75">
               {sideCopy ||
-                "Turn any classroom recording into a clear, multimodal evaluation with practical next steps."}
+                "Turn any classroom recording into a unified video, audio and semantic evaluation with practical next steps."}
             </p>
             <ul className="mt-8 space-y-3">
               {(points || [
-                "Video, audio and content analysis in one report",
-                "Specific coaching tips, not just a score",
-                "Instructor dashboards that update live",
+                "Video, audio waveform and semantic RAG in one workspace",
+                "Verified timestamped quotes — not generic scores",
+                "Sarvam voice coaching and weekly goal tracking",
               ]).map((point) => (
-                <li key={point} className="flex items-start gap-3 text-sm text-slate-200">
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-teal-300" />
+                <li key={point} className="flex items-start gap-3 text-sm text-white/90">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
                   <span>{point}</span>
                 </li>
               ))}
@@ -48,18 +60,20 @@ export const AuthShell = ({ title, subtitle, children, footer, sideTitle, sideCo
           </div>
         </div>
 
-        <div className="relative mt-12 rounded-2xl border border-white/10 bg-white/5 p-5 backdrop-blur">
+        <div className="relative mt-12 rounded-2xl border border-white/18 bg-slate-950/55 p-5 backdrop-blur-xl">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-400 text-sm font-black text-slate-950">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-amber-200 to-teal-200 text-sm font-black text-slate-950">
               87
             </div>
             <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-teal-200">Sample report</p>
-              <p className="text-sm text-slate-300">Engagement 89 · Clarity 91 · Coverage 80%</p>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-amber-200">
+                Verified sample report
+              </p>
+              <p className="text-sm text-white/85">Engagement 89 · Clarity 91 · Coverage 80%</p>
             </div>
           </div>
-          <p className="mt-3 text-xs leading-relaxed text-slate-400">
-            "Add a three-second pause after questions to invite more student responses."
+          <p className="mt-3 text-xs leading-relaxed text-white/70">
+            &ldquo;Add a three-second pause after questions to invite deeper student reasoning.&rdquo;
           </p>
         </div>
       </aside>
@@ -80,7 +94,7 @@ export const AuthShell = ({ title, subtitle, children, footer, sideTitle, sideCo
             <span className="text-base font-bold text-slate-900 dark:text-white">Parikshak AI</span>
           </div>
 
-          <h1 className="text-2xl font-black tracking-tight text-slate-900 sm:text-3xl dark:text-white">
+          <h1 className="font-editorial text-4xl font-normal tracking-tight text-slate-900 sm:text-5xl dark:text-white">
             {title}
           </h1>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">{subtitle}</p>

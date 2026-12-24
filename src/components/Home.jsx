@@ -2,14 +2,17 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowRight,
+  ArrowUpRight,
   BarChart3,
   BookOpenCheck,
   BrainCircuit,
   CheckCircle2,
+  ChevronDown,
   Clock3,
   Eye,
   FileText,
   GraduationCap,
+  Headphones,
   LineChart,
   Mic2,
   ScanFace,
@@ -23,163 +26,246 @@ import Navbar, { AppFooter } from "./layout/Navbar";
 import { useFirebase } from "../context/Firebase";
 import { MetricCard, ProgressBar, ScoreRing, StatusPill } from "./ui/Primitives";
 import { getSampleReportPath } from "../lib/sample";
+import HeroDusk from "../pictures/hero-dusk.jpg";
 
 const FEATURES = [
   {
     icon: ScanFace,
-    title: "Video behaviour analysis",
+    title: "Video behaviour tracking",
     description:
-      "Tracks expression, gaze, posture and board work frame by frame to understand how the teacher holds attention.",
-    tone: "text-sky-700 bg-sky-50 dark:text-sky-300 dark:bg-sky-500/10",
+      "Tracks gaze, posture, gestures and board work frame by frame with MediaPipe — right inside your browser.",
+    tone: "text-sky-700 bg-sky-50 dark:text-sky-300 dark:bg-sky-400/10",
   },
   {
     icon: Waves,
-    title: "Deep audio forensics",
+    title: "Audio waveform & pauses",
     description:
-      "Measures pitch, pace, pauses and classroom noise, then separates teacher explanation from student interaction.",
-    tone: "text-violet-700 bg-violet-50 dark:text-violet-300 dark:bg-violet-500/10",
+      "Maps voice waveform, 3-second wait-time pauses, speaking pace, vocal pitch, and classroom noise spikes.",
+    tone: "text-amber-700 bg-amber-50 dark:text-amber-300 dark:bg-amber-400/10",
   },
   {
     icon: FileText,
-    title: "Content and syllabus check",
+    title: "Semantic & syllabus check",
     description:
-      "Compares the lecture against a syllabus or reference PDF and highlights what was covered, skipped or rushed.",
-    tone: "text-teal-700 bg-teal-50 dark:text-teal-300 dark:bg-teal-500/10",
+      "Transcribes the lecture and compares it against your syllabus PDF to spotlight covered and missing topics.",
+    tone: "text-teal-700 bg-teal-50 dark:text-teal-300 dark:bg-teal-400/10",
   },
   {
     icon: BrainCircuit,
-    title: "Coaching, not just scoring",
+    title: "Evidence-grounded RAG coach",
     description:
-      "Turns every metric into specific, actionable next steps that a teacher can apply in the very next class.",
-    tone: "text-amber-700 bg-amber-50 dark:text-amber-300 dark:bg-amber-500/10",
+      "LangGraph + pgvector hybrid retrieval backs every rubric score with verified, timestamped transcript quotes.",
+    tone: "text-violet-700 bg-violet-50 dark:text-violet-300 dark:bg-violet-400/10",
   },
   {
-    icon: BarChart3,
-    title: "Instructor insights",
+    icon: Headphones,
+    title: "Indian-English voice coach",
     description:
-      "Live dashboards show rating history, authenticity signals and AI reports across all saved evaluations.",
-    tone: "text-indigo-700 bg-indigo-50 dark:text-indigo-300 dark:bg-indigo-500/10",
+      "Rehearse your next teaching move out loud with Sarvam AI voice synthesis and Gemini specificity feedback.",
+    tone: "text-rose-700 bg-rose-50 dark:text-rose-300 dark:bg-rose-400/10",
   },
   {
     icon: Zap,
-    title: "Real-time live monitor",
+    title: "Private webcam studio",
     description:
-      "Uses the webcam to give instant gaze, emotion and movement nudges while a practice session is running.",
-    tone: "text-rose-700 bg-rose-50 dark:text-rose-300 dark:bg-rose-500/10",
+      "Practise gaze, movement and delivery live on camera with zero uploads and no punitive emotion scoring.",
+    tone: "text-indigo-700 bg-indigo-50 dark:text-indigo-300 dark:bg-indigo-400/10",
+  },
+];
+
+const UNIFIED_PILLARS = [
+  {
+    num: "01",
+    label: "Video layer",
+    title: "MediaPipe Face & Pose",
+    detail: "Gaze focus, posture stability, gesture cadence & board-work ratio.",
+    accent: "text-sky-600 dark:text-sky-300",
+  },
+  {
+    num: "02",
+    label: "Audio layer",
+    title: "Waveform & Pause Forensics",
+    detail: "Speech/silence balance, 3s wait-time inventory, pace & noise spikes.",
+    accent: "text-amber-600 dark:text-amber-300",
+  },
+  {
+    num: "03",
+    label: "Semantic layer",
+    title: "LangGraph RAG + Gemini",
+    detail: "Verbatim transcript, syllabus PDF diff, verified citations & voice drill.",
+    accent: "text-teal-600 dark:text-teal-300",
   },
 ];
 
 const STEPS = [
   {
+    num: "01",
     icon: BookOpenCheck,
-    title: "Choose the context",
-    description: "Pick the instructor, subject and optional reference syllabus.",
+    title: "Set the classroom context",
+    description: "Pick the instructor, subject, and optional reference syllabus PDF or outline.",
   },
   {
+    num: "02",
     icon: Mic2,
-    title: "Upload the lecture",
-    description: "Drop a video or audio recording and let the multimodal pipeline run.",
+    title: "Upload one recording",
+    description:
+      "Drop a video or audio clip — video, acoustics and semantic RAG run together in one place.",
   },
   {
+    num: "03",
     icon: LineChart,
-    title: "Act on the report",
-    description: "Review scores, timelines and coaching tips, then track progress over time.",
+    title: "Act on grounded coaching",
+    description:
+      "Inspect verified citations, rehearse with the voice coach, and track weekly progress.",
   },
 ];
 
 const STATS = [
-  { value: "3-in-1", label: "Video, audio and content analysis" },
-  { value: "40+", label: "Signals combined per evaluation" },
-  { value: "< 2 min", label: "To a usable coaching report" },
-  { value: "5-point", label: "Overall teaching quality score" },
+  { value: "3-in-1", label: "Video, audio & semantic engine" },
+  { value: "768-d", label: "Hybrid pgvector + BM25 RAG" },
+  { value: "6", label: "Research-backed rubric dimensions" },
+  { value: "< 2 min", label: "To a verified coaching report" },
 ];
 
-const DashboardPreview = () => (
+const MINI_WAVE = [
+  28, 46, 62, 34, 18, 72, 86, 54, 40, 22, 12, 10, 68, 92, 76, 48, 36, 58, 80, 64, 24, 14, 16, 70,
+  84, 52, 42, 66, 78, 44, 30, 56,
+];
+
+const UnifiedShowcase = () => (
   <div className="relative">
-    <div className="absolute -inset-4 -z-10 rounded-[2rem] bg-gradient-to-br from-teal-200/50 via-sky-100/40 to-transparent blur-2xl dark:from-teal-500/20 dark:via-sky-500/10" />
+    <div className="pointer-events-none absolute -inset-6 -z-10 rounded-[2.5rem] bg-gradient-to-r from-amber-500/15 via-teal-500/15 to-sky-500/15 blur-3xl dark:from-amber-400/15 dark:via-teal-400/15 dark:to-indigo-500/15" />
     <div className="card overflow-hidden">
-      <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-6 py-4 dark:border-white/[0.08]">
         <div className="flex items-center gap-2">
-          <span className="h-2.5 w-2.5 rounded-full bg-rose-400" />
-          <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
-          <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
-          <span className="ml-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
-            Evaluation report
+          <span className="h-2.5 w-2.5 rounded-full bg-rose-400/85" />
+          <span className="h-2.5 w-2.5 rounded-full bg-amber-400/85" />
+          <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/85" />
+          <span className="ml-2 text-xs font-semibold tracking-wide text-slate-500 dark:text-slate-400">
+            Unified Multimodal Coaching Workspace
           </span>
         </div>
-        <StatusPill tone="teal">
-          <Sparkles className="h-3.5 w-3.5" /> AI ready
-        </StatusPill>
-      </div>
-
-      <div className="space-y-5 p-5">
-        <div className="flex items-center gap-4">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-900 text-sm font-bold text-white dark:bg-white dark:text-slate-900">
-            AS
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
-              Dr. Ananya Sharma
-            </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400">Physics · Rotational motion</p>
-          </div>
-          <div className="flex items-center gap-1 rounded-lg bg-amber-50 px-2 py-1 text-xs font-bold text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
-            <Star className="h-3.5 w-3.5 fill-current" /> 4.5
-          </div>
-        </div>
-
-        <div className="grid grid-cols-3 gap-3">
-          <div className="col-span-1 flex items-center justify-center rounded-2xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50">
-            <ScoreRing value={87} size={96} stroke={8} label="Quality" />
-          </div>
-          <div className="col-span-2 space-y-3">
-            {[
-              { label: "Engagement", value: 89, tone: "teal" },
-              { label: "Clarity", value: 91, tone: "sky" },
-              { label: "Body language", value: 84, tone: "violet" },
-            ].map((metric) => (
-              <div key={metric.label}>
-                <div className="mb-1 flex items-center justify-between text-[11px] font-semibold">
-                  <span className="text-slate-500 dark:text-slate-400">{metric.label}</span>
-                  <span className="text-slate-800 dark:text-slate-200">{metric.value}%</span>
-                </div>
-                <ProgressBar value={metric.value} tone={metric.tone} />
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Coaching highlight
-          </p>
-          <p className="mt-1 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-            Strong board-to-speech balance. Add a three-second pause after questions to increase student
-            responses.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <StatusPill tone="teal">
-            <CheckCircle2 className="h-3.5 w-3.5" /> Syllabus 80%
-          </StatusPill>
-          <StatusPill tone="sky">
-            <Eye className="h-3.5 w-3.5" /> Focused
+            <ShieldCheck className="h-3.5 w-3.5" /> 10/10 citations verified
           </StatusPill>
           <StatusPill tone="amber">
-            <Clock3 className="h-3.5 w-3.5" /> 42 min
+            <Sparkles className="h-3.5 w-3.5" /> LangGraph + Gemini
           </StatusPill>
         </div>
       </div>
-    </div>
 
-    <div className="absolute -bottom-5 -left-4 hidden rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-lg sm:block dark:border-slate-800 dark:bg-slate-900">
-      <p className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
-        <ShieldCheck className="h-4 w-4 text-teal-600 dark:text-teal-300" /> Analysis complete
-      </p>
-      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-        Multimodal report saved
-      </p>
+      <div className="grid lg:grid-cols-[1.25fr_1fr]">
+        <div className="space-y-5 p-6 sm:p-8">
+          <div className="flex items-center gap-4">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-900 text-sm font-bold text-white dark:bg-gradient-to-br dark:from-amber-200 dark:to-teal-200 dark:text-slate-950">
+              AS
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                Dr. Ananya Sharma
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Physics · Rotational Motion · 42 min lecture
+              </p>
+            </div>
+            <div className="flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-700 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-300">
+              <Star className="h-3.5 w-3.5 fill-current" /> 4.5 / 5
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <div className="col-span-1 flex items-center justify-center rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-white/[0.07] dark:bg-white/[0.02]">
+              <ScoreRing value={87} size={94} stroke={8} label="Quality" />
+            </div>
+            <div className="col-span-2 flex flex-col justify-center space-y-3">
+              {[
+                { label: "Student engagement", value: 89, tone: "teal" },
+                { label: "Explanation clarity", value: 91, tone: "sky" },
+                { label: "Body language & gaze", value: 87, tone: "amber" },
+              ].map((metric) => (
+                <div key={metric.label}>
+                  <div className="mb-1 flex items-center justify-between text-[11px] font-semibold">
+                    <span className="text-slate-500 dark:text-slate-400">{metric.label}</span>
+                    <span className="text-slate-800 dark:text-slate-200">{metric.value}%</span>
+                  </div>
+                  <ProgressBar value={metric.value} tone={metric.tone} />
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Mini audio waveform & wait-time pause bar */}
+          <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-white/[0.07] dark:bg-white/[0.02]">
+            <div className="mb-2.5 flex items-center justify-between text-[11px] font-semibold">
+              <span className="flex items-center gap-1.5 uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <Waves className="h-3.5 w-3.5 text-teal-600 dark:text-teal-300" /> Voice waveform &amp; 3s pauses
+              </span>
+              <span className="text-teal-700 dark:text-teal-300">122 bpm · 178 Hz</span>
+            </div>
+            <div className="flex h-10 items-center gap-[3px]">
+              {MINI_WAVE.map((height, idx) => {
+                const isPause = height <= 18;
+                return (
+                  <span
+                    key={idx}
+                    className={`flex-1 rounded-full ${
+                      isPause
+                        ? "bg-rose-400/50 dark:bg-rose-400/40"
+                        : "bg-teal-500/75 dark:bg-teal-300/75"
+                    }`}
+                    style={{ height: `${height}%` }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <StatusPill tone="teal">
+              <CheckCircle2 className="h-3.5 w-3.5" /> Syllabus 80%
+            </StatusPill>
+            <StatusPill tone="sky">
+              <Eye className="h-3.5 w-3.5" /> 74% class gaze
+            </StatusPill>
+            <StatusPill tone="amber">
+              <Clock3 className="h-3.5 w-3.5" /> 3.4s avg wait time
+            </StatusPill>
+          </div>
+        </div>
+
+        <div className="flex flex-col justify-between border-t border-slate-200/80 bg-slate-50/70 p-6 sm:p-8 lg:border-l lg:border-t-0 dark:border-white/[0.08] dark:bg-white/[0.02]">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-slate-500 dark:text-amber-200/80">
+              Three modalities · One pipeline
+            </p>
+            <div className="mt-5 space-y-4">
+              {UNIFIED_PILLARS.map((pillar) => (
+                <div
+                  key={pillar.num}
+                  className="rounded-2xl border border-slate-200/80 bg-white/90 p-4 dark:border-white/[0.08] dark:bg-slate-950/60"
+                >
+                  <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider">
+                    <span className={pillar.accent}>{pillar.label}</span>
+                    <span className="font-mono text-slate-400">{pillar.num}</span>
+                  </div>
+                  <p className="mt-1 text-sm font-bold text-slate-900 dark:text-white">
+                    {pillar.title}
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                    {pillar.detail}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-5 rounded-xl border border-amber-200/80 bg-amber-50/70 px-4 py-3 text-xs leading-relaxed text-amber-900 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-100">
+            <span className="font-bold">Cited coaching move:</span> “Pause 3 seconds after asking why
+            the door handle sits far from the hinge so quieter students can form an answer.”
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 );
@@ -199,72 +285,114 @@ const Home = ({ userRole }) => {
 
   return (
     <div className="page">
-      <div className="pointer-events-none absolute inset-x-0 top-0 -z-0 h-[620px] bg-gradient-to-b from-teal-50/80 via-sky-50/50 to-transparent dark:from-teal-950/30 dark:via-sky-950/20 dark:to-transparent" />
-      <div className="hero-grid pointer-events-none absolute inset-x-0 top-0 -z-0 h-[520px] opacity-60" />
-      <Navbar userRole={userRole} />
+      <Navbar userRole={userRole} floating />
 
       <main className="relative">
-        <section className="container-page pb-20 pt-14 lg:pt-20">
-          <div className="grid items-center gap-14 lg:grid-cols-2">
-            <div className="animate-fade-up">
-              <span className="eyebrow">
-                <Sparkles className="h-3.5 w-3.5" /> AI pedagogical coach
-              </span>
-              <h1 className="mt-5 text-4xl font-black leading-[1.05] tracking-tight text-slate-900 sm:text-5xl lg:text-6xl dark:text-white">
-                See what makes teaching{" "}
-                <span className="text-gradient">truly effective.</span>
-              </h1>
-              <p className="mt-6 max-w-xl text-lg leading-relaxed text-slate-600 dark:text-slate-400">
-                Parikshak AI watches, listens and reads a classroom session the way an expert mentor
-                would — then gives teachers a clear, practical report they can act on.
-              </p>
-              <div className="mt-8 flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => navigate("/textanalysis")}
-                  className="btn btn-primary px-6 py-3.5 text-base"
-                >
-                  {userRole === "teacher" ? "Review my lecture" : "Start an evaluation"}
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={openSampleReport}
-                  disabled={sampleBusy}
-                  className="btn btn-secondary px-6 py-3.5 text-base"
-                >
-                  <Eye className="h-4 w-4" /> {sampleBusy ? "Opening…" : "View sample report"}
-                </button>
-              </div>
-              <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm text-slate-500 dark:text-slate-400">
-                <span className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-teal-600 dark:text-teal-300" /> No setup needed
-                </span>
-                <span className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-teal-600 dark:text-teal-300" /> Demo data included
-                </span>
-                {demoMode ? (
-                  <span className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-amber-500" /> Runs locally
-                  </span>
-                ) : null}
-              </div>
+        {/* Full-viewport cinematic twilight hero */}
+        <section className="relative flex min-h-[96vh] flex-col justify-between overflow-hidden bg-[#07090f] px-4 pb-10 pt-28 text-white sm:px-6 lg:px-8">
+          <img
+            src={HeroDusk}
+            alt=""
+            className="pointer-events-none absolute inset-0 h-full w-full scale-[1.01] object-cover object-center"
+          />
+          {/* Balanced atmospheric scrim so sunset glows while white typography stays razor sharp */}
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#07090f]/60 via-[#07090f]/25 to-[#07090f]/85" />
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(48rem_22rem_at_50%_50%,rgba(7,9,15,0.52),transparent_75%)]" />
+
+          {/* Top spacer for floating nav */}
+          <div className="h-4" />
+
+          {/* Editorial centerpiece */}
+          <div className="relative z-10 mx-auto max-w-4xl text-center">
+            <div className="animate-fade-up inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/[0.08] px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.22em] text-amber-100/95 backdrop-blur-md">
+              <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+              Video · Audio · Semantic RAG Coach
             </div>
 
-            <div className="animate-fade-up delay-200">
-              <DashboardPreview />
+            <h1 className="font-editorial animate-fade-up delay-100 mt-7 text-5xl font-normal leading-[1.02] tracking-tight text-white drop-shadow-[0_4px_30px_rgba(0,0,0,0.55)] sm:text-7xl lg:text-[5.25rem]">
+              <span className="italic text-white/95">See what makes</span>{" "}
+              <span className="not-italic">teaching</span>
+              <br className="hidden sm:inline" />{" "}
+              <span className="italic text-amber-100">truly</span>{" "}
+              <span className="not-italic">effective.</span>
+            </h1>
+
+            <p className="animate-fade-up delay-200 mx-auto mt-6 max-w-xl text-sm leading-relaxed text-white/80 sm:text-base">
+              Upload one classroom recording. Parikshak AI unifies body language, voice acoustics,
+              and evidence-grounded pedagogy into coaching teachers can act on tomorrow.
+            </p>
+
+            {/* Signature frosted glass CTA pill + quiet secondary link */}
+            <div className="animate-fade-up delay-300 mt-9 flex flex-wrap items-center justify-center gap-5">
+              <button
+                type="button"
+                onClick={() => navigate("/textanalysis")}
+                className="glass-cta group cursor-pointer"
+              >
+                <span>{userRole === "teacher" ? "Review My Lecture" : "Start Evaluation"}</span>
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-slate-950 transition-transform duration-300 group-hover:scale-105 group-hover:bg-amber-100">
+                  <ArrowUpRight className="h-4 w-4 transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={openSampleReport}
+                disabled={sampleBusy}
+                className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-medium text-white/80 transition hover:text-amber-200"
+              >
+                {sampleBusy ? "Opening sample…" : "View Sample Report"}
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
             </div>
+          </div>
+
+          {/* Bottom atmospheric tagline matching reference */}
+          <div className="relative z-10 mx-auto flex flex-col items-center gap-3 pt-12 text-center">
+            <p className="text-xs tracking-wide text-white/75 sm:text-sm">
+              Welcome to <span className="font-semibold text-white">Parikshak AI</span> —{" "}
+              <span className="font-semibold text-amber-100">
+                Multimodal Teaching Intelligence
+                {demoMode ? " (Demo)" : ""}
+              </span>
+              <span className="animate-cursor ml-0.5 inline-block font-bold text-amber-300">_</span>
+            </p>
+            <a
+              href="#workspace-preview"
+              aria-label="Scroll to preview"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-white/[0.06] text-white/65 backdrop-blur-md transition hover:border-white/30 hover:text-white"
+            >
+              <ChevronDown className="h-4 w-4" />
+            </a>
           </div>
         </section>
 
-        <section className="border-y border-slate-200 bg-white/70 backdrop-blur dark:border-slate-800 dark:bg-slate-900/40">
-          <div className="container-page grid grid-cols-2 gap-6 py-10 lg:grid-cols-4">
+        {/* Unified Workspace Showcase */}
+        <section id="workspace-preview" className="container-page relative z-10 py-20">
+          <div className="mx-auto mb-12 max-w-2xl text-center">
+            <span className="eyebrow">
+              <BarChart3 className="h-3.5 w-3.5" /> Unified intelligence
+            </span>
+            <h2 className="font-editorial mt-4 text-4xl font-normal tracking-tight text-slate-900 sm:text-5xl dark:text-white">
+              One recording. <span className="italic">Every signal aligned.</span>
+            </h2>
+            <p className="mt-3 text-base text-slate-600 dark:text-slate-400">
+              No jumping between tools — video behaviour, acoustic pauses, syllabus diffs and
+              verified transcript citations live in a single report.
+            </p>
+          </div>
+          <UnifiedShowcase />
+        </section>
+
+        {/* Metrics Strip */}
+        <section className="border-y border-slate-200/80 bg-white/70 backdrop-blur dark:border-white/[0.08] dark:bg-white/[0.02]">
+          <div className="container-page grid grid-cols-2 gap-6 py-12 lg:grid-cols-4">
             {STATS.map((stat) => (
-              <div key={stat.label}>
-                <p className="text-2xl font-black tracking-tight text-slate-900 sm:text-3xl dark:text-white">
+              <div key={stat.label} className="text-center lg:text-left">
+                <p className="font-editorial text-4xl font-normal tracking-tight text-slate-900 sm:text-5xl dark:text-amber-100">
                   {stat.value}
                 </p>
-                <p className="mt-1 text-xs font-medium text-slate-500 sm:text-sm dark:text-slate-400">
+                <p className="mt-1.5 text-xs font-medium text-slate-500 sm:text-sm dark:text-slate-400">
                   {stat.label}
                 </p>
               </div>
@@ -272,30 +400,31 @@ const Home = ({ userRole }) => {
           </div>
         </section>
 
-        <section className="container-page py-20">
+        {/* Feature Grid */}
+        <section className="container-page py-24">
           <div className="mx-auto max-w-2xl text-center">
             <span className="eyebrow">
               <GraduationCap className="h-3.5 w-3.5" /> Complete feedback loop
             </span>
-            <h2 className="mt-4 text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl dark:text-white">
-              One lecture in. A full coaching picture out.
+            <h2 className="font-editorial mt-4 text-4xl font-normal tracking-tight text-slate-900 sm:text-5xl dark:text-white">
+              Built for real classrooms, <span className="italic">not vanity scores.</span>
             </h2>
             <p className="mt-3 text-base text-slate-600 dark:text-slate-400">
-              Six analysis layers work together so you never have to guess why a class worked or where it
-              lost momentum.
+              Six layers work together so teachers understand why a lesson clicked — and what single
+              move will elevate the next one.
             </p>
           </div>
 
-          <div className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {FEATURES.map((feature) => (
               <article
                 key={feature.title}
-                className="card group p-6 transition duration-300 hover:-translate-y-1 hover:border-teal-300 hover:shadow-md dark:hover:border-teal-500/40"
+                className="card group relative overflow-hidden p-6 transition-all duration-300 hover:-translate-y-1 hover:border-amber-300/60 hover:shadow-xl dark:hover:border-amber-300/30"
               >
                 <div className={`inline-flex rounded-xl p-2.5 ${feature.tone}`}>
                   <feature.icon className="h-5 w-5" />
                 </div>
-                <h3 className="mt-4 text-base font-bold text-slate-900 dark:text-white">
+                <h3 className="mt-5 text-base font-bold text-slate-900 dark:text-white">
                   {feature.title}
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
@@ -306,23 +435,26 @@ const Home = ({ userRole }) => {
           </div>
         </section>
 
-        <section className="container-page pb-20">
+        {/* 3-Step Workflow */}
+        <section className="container-page pb-24">
           <div className="card overflow-hidden">
             <div className="grid lg:grid-cols-2">
-              <div className="p-8 sm:p-10">
+              <div className="p-8 sm:p-12">
                 <span className="eyebrow">How it works</span>
-                <h2 className="mt-4 text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-                  Three steps to a better next class
+                <h2 className="font-editorial mt-4 text-4xl font-normal tracking-tight text-slate-900 sm:text-5xl dark:text-white">
+                  Three steps to a <span className="italic">stronger</span> next class.
                 </h2>
                 <div className="mt-8 space-y-6">
-                  {STEPS.map((step, index) => (
+                  {STEPS.map((step) => (
                     <div key={step.title} className="flex gap-4">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-sm font-black text-white dark:bg-teal-400 dark:text-slate-950">
-                        {index + 1}
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-900 font-mono text-xs font-bold text-white dark:border-amber-300/30 dark:bg-amber-300/15 dark:text-amber-200">
+                        {step.num}
                       </div>
                       <div>
-                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">{step.title}</h3>
-                        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                          {step.title}
+                        </h3>
+                        <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
                           {step.description}
                         </p>
                       </div>
@@ -332,24 +464,37 @@ const Home = ({ userRole }) => {
                 <button
                   type="button"
                   onClick={() => navigate("/textanalysis")}
-                  className="btn btn-primary mt-8"
+                  className="btn btn-primary mt-9"
                 >
-                  Open the analyser <ArrowRight className="h-4 w-4" />
+                  Open Unified Analyser <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
-              <div className="relative flex items-center justify-center border-t border-slate-200 bg-slate-50 p-8 lg:border-l lg:border-t-0 dark:border-slate-800 dark:bg-slate-950/50">
+              <div className="relative flex items-center justify-center border-t border-slate-200/80 bg-slate-50/80 p-8 lg:border-l lg:border-t-0 dark:border-white/[0.08] dark:bg-white/[0.02]">
                 <div className="w-full max-w-sm space-y-3">
-                  <MetricCard label="Engagement" value="89" suffix="/100" tone="teal" hint="Gestures + focus" />
-                  <MetricCard label="Clarity" value="91" suffix="/100" tone="sky" hint="Speech + examples" />
+                  <MetricCard
+                    label="Engagement"
+                    value="89"
+                    suffix="/100"
+                    tone="teal"
+                    hint="Gestures + class gaze"
+                  />
+                  <MetricCard
+                    label="Clarity"
+                    value="91"
+                    suffix="/100"
+                    tone="sky"
+                    hint="Transcript + worked examples"
+                  />
                   <MetricCard
                     label="Syllabus coverage"
                     value="80"
                     suffix="%"
                     tone="amber"
-                    hint="Compared with reference"
+                    hint="Matched against PDF outline"
                   />
-                  <div className="flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 p-3 text-xs font-semibold text-teal-800 dark:border-teal-500/30 dark:bg-teal-500/10 dark:text-teal-300">
-                    <Zap className="h-4 w-4" /> Coaching tip generated automatically
+                  <div className="flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50/90 p-3.5 text-xs font-semibold text-teal-900 dark:border-amber-300/25 dark:bg-amber-300/10 dark:text-amber-100">
+                    <Sparkles className="h-4 w-4 shrink-0 text-amber-500 dark:text-amber-300" />
+                    Evidence-grounded coaching + voice rehearsal ready
                   </div>
                 </div>
               </div>
@@ -357,34 +502,44 @@ const Home = ({ userRole }) => {
           </div>
         </section>
 
+        {/* Cinematic Closing CTA echoing dusk artwork */}
         <section className="container-page pb-8">
-          <div className="relative overflow-hidden rounded-3xl bg-slate-900 px-6 py-12 text-center sm:px-12 dark:bg-slate-900">
-            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(35rem_18rem_at_50%_0%,rgba(45,212,191,0.22),transparent)]" />
-            <div className="relative">
-              <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-semibold uppercase tracking-widest text-teal-200">
+          <div className="relative overflow-hidden rounded-[2rem] border border-white/15 bg-[#07090f] px-6 py-16 text-center text-white shadow-2xl sm:px-14">
+            <img
+              src={HeroDusk}
+              alt=""
+              className="pointer-events-none absolute inset-0 h-full w-full scale-105 object-cover object-bottom opacity-45 blur-[2px]"
+            />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#07090f]/95 via-[#07090f]/70 to-[#07090f]/80" />
+            <div className="relative z-10">
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3.5 py-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-200 backdrop-blur-md">
                 <Sparkles className="h-3.5 w-3.5" /> Start today
               </span>
-              <h2 className="mx-auto mt-5 max-w-2xl text-3xl font-black tracking-tight text-white sm:text-4xl">
-                Better teaching starts with better feedback.
+              <h2 className="font-editorial mx-auto mt-5 max-w-2xl text-4xl font-normal tracking-tight text-white sm:text-6xl">
+                Better teaching starts with <span className="italic text-amber-100">honest,</span>{" "}
+                grounded feedback.
               </h2>
-              <p className="mx-auto mt-3 max-w-xl text-sm leading-relaxed text-slate-300">
-                Upload a lecture recording for an evidence-grounded coaching report, or rehearse
+              <p className="mx-auto mt-4 max-w-xl text-sm leading-relaxed text-white/75">
+                Upload a recording for unified video, audio and semantic coaching — or warm up
                 privately in the live webcam studio.
               </p>
-              <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+              <div className="mt-9 flex flex-wrap items-center justify-center gap-4">
                 <button
                   type="button"
                   onClick={() => navigate("/textanalysis")}
-                  className="btn bg-teal-400 text-slate-950 hover:bg-teal-300"
+                  className="glass-cta group cursor-pointer"
                 >
-                  <BookOpenCheck className="h-4 w-4" /> Upload a lecture
+                  <span>Upload a Lecture</span>
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-slate-950 transition-transform duration-300 group-hover:scale-105">
+                    <ArrowUpRight className="h-4 w-4" />
+                  </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => navigate("/live")}
-                  className="btn border border-white/20 bg-white/10 text-white hover:bg-white/20"
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-white/20 bg-white/[0.07] px-5 py-3 text-sm font-medium text-white/90 backdrop-blur-md transition hover:border-white/35 hover:bg-white/[0.14]"
                 >
-                  <Zap className="h-4 w-4" /> Open live studio
+                  <Zap className="h-4 w-4 text-amber-300" /> Open Live Studio
                 </button>
               </div>
             </div>

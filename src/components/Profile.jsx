@@ -299,7 +299,7 @@ const Profile = ({ userRole }) => {
                   Appearance
                 </h3>
                 <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                  Light is the default. Switch to dark for low-light classrooms.
+                  Dark is the default. Switch to light for bright classrooms.
                 </p>
                 <div className="mt-4 grid grid-cols-2 gap-3">
                   <button
