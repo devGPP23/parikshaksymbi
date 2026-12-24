@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useFirebase } from "./context/Firebase";
 import Home from "./components/Home";
 import Login from "./components/Login";
@@ -8,7 +8,6 @@ import Upload from "./components/Upload";
 import Insights from "./components/Insights";
 import Feedback from "./components/Feedback";
 import Live from "./components/Live";
-import Audio from "./components/Audio";
 import Profile from "./components/Profile";
 import Dashboard from "./components/Dashboard";
 import ReportDetail from "./components/ReportDetail";
@@ -71,7 +70,7 @@ function App() {
         <Route path="/insights" element={<Insights userRole={effectiveRole} />} />
         <Route path="/feedback" element={<Feedback userRole={effectiveRole} />} />
         <Route path="/live" element={<Live userRole={effectiveRole} />} />
-        <Route path="/audio" element={<Audio userRole={effectiveRole} />} />
+        <Route path="/audio" element={<Navigate to="/textanalysis" replace />} />
         <Route path="/profile" element={<Profile userRole={effectiveRole} />} />
         <Route path="*" element={<NotFound />} />
       </Routes>

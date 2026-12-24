@@ -26,6 +26,7 @@ import {
   Wand2,
 } from "lucide-react";
 import Navbar, { AppFooter } from "./layout/Navbar";
+import AudioSignalPanel from "./AudioSignalPanel";
 import VoiceCoach from "./VoiceCoach";
 import { useFirebase } from "../context/Firebase";
 import { deleteReport, getReport } from "../services/db";
@@ -550,6 +551,12 @@ const ReportDetail = ({ userRole }) => {
                 </div>
               ) : null}
             </Section>
+
+            {report.audio_analysis?.acousticProfile ? (
+              <Section icon={Mic2} title="Audio waveform, pauses & signal forensics" tone="teal">
+                <AudioSignalPanel acousticProfile={report.audio_analysis.acousticProfile} compact />
+              </Section>
+            ) : null}
 
             {report.audio_analysis?.timeline?.length ? (
               <Section icon={Mic2} title="Audio interaction timeline" tone="teal">

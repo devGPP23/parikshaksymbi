@@ -22,6 +22,7 @@ import {
 import { FilesetResolver, FaceLandmarker, PoseLandmarker } from "@mediapipe/tasks-vision";
 import { FACE_MODEL_URL, MEDIAPIPE_WASM_URL, POSE_MODEL_URL } from "../lib/mediapipe";
 import Navbar, { AppFooter } from "./layout/Navbar";
+import AudioSignalPanel from "./AudioSignalPanel";
 import { useFirebase } from "../context/Firebase";
 import { addReport, findOrCreateTeacher, subscribeTeachers } from "../services/db";
 import {
@@ -81,6 +82,8 @@ const Upload = ({ userRole }) => {
   const [videoProgress, setVideoProgress] = useState(0);
   const [videoStatus, setVideoStatus] = useState("");
   const [videoMetrics, setVideoMetrics] = useState(null);
+  const [isAnalyzingAudio, setIsAnalyzingAudio] = useState(false);
+  const [acousticProfile, setAcousticProfile] = useState(null);
   const [mediaDuration, setMediaDuration] = useState(0);
 
   const [isEvaluating, setIsEvaluating] = useState(false);
@@ -444,6 +447,8 @@ const Upload = ({ userRole }) => {
     setVideoMetrics(null);
     setVideoProgress(0);
     setVideoStatus("");
+    setAcousticProfile(null);
+    setIsAnalyzingAudio(false);
     setCombinedReport(null);
     setAudioReport(null);
     setGroundedCoach(null);
@@ -480,14 +485,18 @@ const Upload = ({ userRole }) => {
     };
 
     setTranscribing(true);
+    setIsAnalyzingAudio(true);
+    setAcousticProfile(null);
     preparedAudioRef.current = null;
     audioSignalRef.current = {};
 
     prepareAudioForUpload(selected)
-      .then(({ audioFile, metrics }) => {
+      .then(({ audioFile, metrics, acousticProfile: profile }) => {
         if (token !== analysisTokenRef.current) return null;
         preparedAudioRef.current = audioFile || selected;
         audioSignalRef.current = metrics || {};
+        if (profile) setAcousticProfile(profile);
+        setIsAnalyzingAudio(false);
         if (metrics?.duration) setMediaDuration(metrics.duration);
         return transcribeAudio(audioFile || selected, { subject });
       })
@@ -498,10 +507,14 @@ const Upload = ({ userRole }) => {
       })
       .catch((error) => {
         if (token !== analysisTokenRef.current) return;
+        setIsAnalyzingAudio(false);
         setNotice({ tone: "rose", message: `Transcription failed: ${error.message}` });
       })
       .finally(() => {
-        if (token === analysisTokenRef.current) setTranscribing(false);
+        if (token === analysisTokenRef.current) {
+          setIsAnalyzingAudio(false);
+          setTranscribing(false);
+        }
       });
 
     if (selected.type.startsWith("video")) {
@@ -570,7 +583,7 @@ const Upload = ({ userRole }) => {
       );
 
       const audioSource = preparedAudioRef.current || file;
-      const [report, audioAnalysis] = await Promise.all([
+      const [report, audioAnalysisRaw] = await Promise.all([
         evaluateLecture({
           transcript,
           reference: reference || "",
@@ -585,13 +598,30 @@ const Upload = ({ userRole }) => {
               duration,
               signalMetrics: audioSignalRef.current || {},
               transcript,
-              timeline: null,
+              timeline: acousticProfile?.localTimeline || null,
             })
           : Promise.resolve(null),
       ]);
 
+      const mergedAudioAnalysis =
+        audioAnalysisRaw || acousticProfile
+          ? {
+              ...(audioAnalysisRaw || {}),
+              duration: duration || acousticProfile?.duration || 0,
+              timeline:
+                audioAnalysisRaw?.timeline?.length
+                  ? audioAnalysisRaw.timeline
+                  : acousticProfile?.localTimeline || [],
+              disturbances:
+                audioAnalysisRaw?.disturbances?.length
+                  ? audioAnalysisRaw.disturbances
+                  : acousticProfile?.disturbances || [],
+              acousticProfile: acousticProfile || null,
+            }
+          : null;
+
       setCombinedReport(report);
-      setAudioReport(audioAnalysis);
+      setAudioReport(mergedAudioAnalysis);
 
       const sessionType = isVideo ? "video" : isAudio ? "audio" : "transcript";
 
@@ -609,7 +639,7 @@ const Upload = ({ userRole }) => {
             const reportId = await addReport(teacher.id, {
               ...report,
               type: sessionType,
-              audio_analysis: audioAnalysis || {},
+              audio_analysis: mergedAudioAnalysis || {},
               analyzedBy: currentUser?.displayName || "Instructor",
               userRole,
               transcript: transcript.slice(0, 200000),
@@ -704,9 +734,9 @@ const Upload = ({ userRole }) => {
       <Navbar userRole={userRole} />
       <main className="container-page pb-16">
         <PageHeader
-          eyebrow="Upload & analyse"
-          title="Turn a lecture into a coaching report"
-          description="Add a recording and an optional syllabus reference. Parikshak AI analyses video behaviour, audio delivery and content, then saves the report to the instructor."
+          eyebrow="Unified Multimodal Analyser"
+          title="Video, Audio & Semantic — all in one place"
+          description="Drop one classroom recording and optional syllabus. Parikshak AI runs MediaPipe video tracking, deep audio waveform & pause forensics, and semantic Gemini + LangGraph RAG coaching together."
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <StatusPill tone={serverAi ? "teal" : "amber"}>
@@ -1011,17 +1041,24 @@ const Upload = ({ userRole }) => {
         >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
               <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
-                <ScanFace className="h-4 w-4 text-teal-600 dark:text-teal-300" /> Recording preview
+                <ScanFace className="h-4 w-4 text-teal-600 dark:text-teal-300" /> Unified Multimodal Preview (Video · Audio · Semantic)
               </div>
-              {isAnalyzingVideo ? (
-                <StatusPill tone="sky">
-                  <Spinner className="h-3 w-3" /> Analysing
+              <div className="flex flex-wrap items-center gap-1.5">
+                {isVideo ? (
+                  <StatusPill tone={isAnalyzingVideo ? "sky" : videoMetrics ? "teal" : "slate"}>
+                    {isAnalyzingVideo ? <Spinner className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}
+                    {isAnalyzingVideo ? `Video ${videoProgress}%` : videoMetrics ? "Video ready" : "Video"}
+                  </StatusPill>
+                ) : null}
+                <StatusPill tone={isAnalyzingAudio ? "sky" : acousticProfile ? "teal" : "slate"}>
+                  {isAnalyzingAudio ? <Spinner className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}
+                  {isAnalyzingAudio ? "Audio…" : acousticProfile ? "Audio ready" : "Audio"}
                 </StatusPill>
-              ) : videoMetrics ? (
-                <StatusPill tone="teal">
-                  <CheckCircle2 className="h-3 w-3" /> Video analysis ready
+                <StatusPill tone={transcribing ? "sky" : transcript ? "teal" : "slate"}>
+                  {transcribing ? <Spinner className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}
+                  {transcribing ? "Transcript…" : transcript ? "Semantic ready" : "Semantic"}
                 </StatusPill>
-              ) : null}
+              </div>
             </div>
 
             <div className="relative bg-slate-950">
@@ -1076,6 +1113,12 @@ const Upload = ({ userRole }) => {
               <p className="border-t border-slate-200 px-4 py-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
                 {videoStatus}
               </p>
+            ) : null}
+
+            {acousticProfile ? (
+              <div className="border-t border-slate-200 p-5 dark:border-slate-800">
+                <AudioSignalPanel acousticProfile={acousticProfile} compact />
+              </div>
             ) : null}
         </div>
 
@@ -1356,21 +1399,13 @@ const Upload = ({ userRole }) => {
                     onClick={() =>
                       navigate(`/reports/${savedReportLink.teacherId}/${savedReportLink.reportId}`)
                     }
-                    className="btn btn-secondary"
+                    className="btn btn-primary"
                   >
-                    <FileText className="h-4 w-4" /> Open full report
+                    <FileText className="h-4 w-4" /> Open full unified report
                   </button>
                 ) : null}
                 <button type="button" onClick={() => navigate("/insights")} className="btn btn-secondary">
                   <BarChart3 className="h-4 w-4" /> Open insights
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate("/audio", { state: { file } })}
-                  disabled={!file}
-                  className="btn btn-primary"
-                >
-                  <Mic2 className="h-4 w-4" /> Deep audio analysis
                 </button>
               </div>
             </div>

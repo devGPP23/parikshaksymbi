@@ -60,11 +60,10 @@ const Navbar = ({ userRole }) => {
     () => [
       { to: "/", label: "Home" },
       { to: "/dashboard", label: "Dashboard" },
-      { to: "/textanalysis", label: "Upload" },
+      { to: "/textanalysis", label: "Upload & Analyse" },
       { to: "/insights", label: "Insights" },
       { to: "/feedback", label: userRole === "admin" ? "Instructors" : "Feedback" },
       { to: "/live", label: "Live Studio" },
-      { to: "/audio", label: "Audio" },
     ],
     [userRole]
   );
@@ -197,9 +196,6 @@ export const AppFooter = () => (
         </Link>
         <Link to="/live" className="hover:text-teal-700 dark:hover:text-teal-300">
           Live Studio
-        </Link>
-        <Link to="/audio" className="hover:text-teal-700 dark:hover:text-teal-300">
-          Audio Check
         </Link>
       </div>
       <p className="text-xs text-slate-400 dark:text-slate-500">Evaluate. Reflect. Improve.</p>
