@@ -25,6 +25,11 @@ dist-ssr
 
 # Ignore sensitive environment files
 .env
+.env.*
+!.env.example
+server/.env
+server/.env.*
+!server/.env.example
 
 # Large media
 *.mp4

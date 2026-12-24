@@ -29,6 +29,7 @@ import Navbar, { AppFooter } from "./layout/Navbar";
 import VoiceCoach from "./VoiceCoach";
 import { useFirebase } from "../context/Firebase";
 import { deleteReport, getReport } from "../services/db";
+import { evaluateFeynmanExplanation } from "../services/ai";
 import { coachApi, goalApi, isBackendEnabled } from "../lib/api";
 import { formatClock, formatDate, safeText } from "../lib/format";
 import {
@@ -42,41 +43,6 @@ import {
 
 const timeLabel = (value) =>
   value === null || value === undefined ? "time unknown" : formatClock(value);
-
-const evaluateFeynman = (text) => {
-  const clean = text.trim();
-  const words = clean.match(/[\p{L}\p{N}']+/gu) || [];
-  const sentences = clean.split(/[.!?…।]+/).map((sentence) => sentence.trim()).filter(Boolean);
-  const averageSentence = words.length / Math.max(1, sentences.length);
-  const longWords = [...new Set(words.filter((word) => word.length > 12))].slice(0, 6);
-  const examples = (clean.match(/for example|for instance|such as|imagine|think of|like a/gi) || []).length;
-  const analogies = (clean.match(/similar to|think of it as|like a|imagine/gi) || []).length;
-  const jargonPenalty = Math.min(16, longWords.length * 3);
-  const sentencePenalty = Math.max(0, averageSentence - 16) * 1.6;
-  const score = Math.round(
-    Math.min(98, Math.max(35, 86 - sentencePenalty - jargonPenalty + examples * 5 + analogies * 3))
-  );
-
-  const feedback = [];
-  if (averageSentence > 22) feedback.push("Shorten sentences so a younger student can follow one idea at a time.");
-  if (longWords.length > 2) feedback.push(`Unpack jargon: ${longWords.join(", ")}.`);
-  if (!examples) feedback.push("Add one concrete example or analogy.");
-  if (score >= 80) feedback.push("Clear enough for a first explanation. Now say it aloud in under two minutes.");
-  if (!feedback.length) feedback.push("Good structure. Add a check-for-understanding question at the end.");
-
-  return {
-    score,
-    averageSentence: Number(averageSentence.toFixed(1)),
-    examples,
-    longWords,
-    feedback,
-    questions: [
-      "Why does that step matter?",
-      `What happens if we remove ${longWords[0] || "that step"}?`,
-      "Can you give a completely different example?",
-    ],
-  };
-};
 
 const Section = ({ icon, title, children, tone = "teal" }) => {
   const Icon = icon;
@@ -132,6 +98,7 @@ const ReportDetail = ({ userRole }) => {
   const [goalMessage, setGoalMessage] = useState("");
   const [explanation, setExplanation] = useState("");
   const [feynman, setFeynman] = useState(null);
+  const [feynmanBusy, setFeynmanBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -234,9 +201,18 @@ const ReportDetail = ({ userRole }) => {
     }
   };
 
-  const runFeynmanCheck = () => {
-    if (!explanation.trim()) return;
-    setFeynman(evaluateFeynman(explanation));
+  const runFeynmanCheck = async () => {
+    if (!explanation.trim() || feynmanBusy) return;
+    setFeynmanBusy(true);
+    try {
+      const result = await evaluateFeynmanExplanation({
+        concept: report?.subject || "Classroom topic",
+        explanation,
+      });
+      setFeynman(result);
+    } finally {
+      setFeynmanBusy(false);
+    }
   };
 
   const runGroundedCoach = async () => {
@@ -250,6 +226,12 @@ const ReportDetail = ({ userRole }) => {
         aiConfidence: data.coach.confidence,
         aiRunId: data.runId,
       }));
+      if (isBackendEnabled && isUserLoggedIn) {
+        coachApi
+          .workspace(reportId)
+          .then((ws) => setWorkspace(ws))
+          .catch(() => {});
+      }
     } catch (error) {
       setCoachError(error.message || "Could not run grounded coaching.");
     } finally {
@@ -960,7 +942,9 @@ const ReportDetail = ({ userRole }) => {
                 Feynman-style teach-back: explain today&apos;s concept as if the student is 12 years old.
               </p>
             </div>
-            <StatusPill tone="amber">Local practice check</StatusPill>
+            <StatusPill tone={feynman?.mode === "gemini" ? "teal" : "amber"}>
+              {feynman?.mode === "gemini" ? "Gemini Feynman check" : "Feynman practice check"}
+            </StatusPill>
           </div>
           <textarea
             value={explanation}
@@ -978,10 +962,11 @@ const ReportDetail = ({ userRole }) => {
             <button
               type="button"
               onClick={runFeynmanCheck}
-              disabled={explanation.trim().split(/\s+/).length < 12}
+              disabled={feynmanBusy || explanation.trim().split(/\s+/).length < 12}
               className="btn btn-primary py-2"
             >
-              <Lightbulb className="h-4 w-4" /> Check explanation
+              {feynmanBusy ? <Spinner /> : <Lightbulb className="h-4 w-4" />}
+              {feynmanBusy ? "Checking…" : "Check explanation"}
             </button>
           </div>
           {feynman ? (

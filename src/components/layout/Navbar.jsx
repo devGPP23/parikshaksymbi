@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { NavLink, useNavigate } from "react-router-dom";
+import { Link, NavLink, useNavigate } from "react-router-dom";
 import { LogIn, Menu, UserRound, X } from "lucide-react";
 import { useFirebase } from "../../context/Firebase";
 import { ThemeToggle, cn } from "../ui/Primitives";
@@ -28,7 +28,13 @@ const Brand = ({ demoMode }) => (
 
 const Avatar = ({ user }) => {
   if (user?.photoURL) {
-    return <img src={user.photoURL} alt="" className="h-9 w-9 rounded-full object-cover ring-2 ring-white dark:ring-slate-900" />;
+    return (
+      <img
+        src={user.photoURL}
+        alt=""
+        className="h-9 w-9 rounded-full object-cover ring-2 ring-white dark:ring-slate-900"
+      />
+    );
   }
   const name = user?.displayName || user?.email || "Guest";
   const initials = name
@@ -50,17 +56,18 @@ const Navbar = ({ userRole }) => {
   const { isUserLoggedIn, currentUser, demoMode } = useFirebase();
   const navigate = useNavigate();
 
-  const links = useMemo(() => {
-    const base = [
+  const links = useMemo(
+    () => [
       { to: "/", label: "Home" },
       { to: "/dashboard", label: "Dashboard" },
-    ];
-    if (userRole !== "teacher") {
-      base.push({ to: "/insights", label: "Insights" });
-    }
-    base.push({ to: "/textanalysis", label: "Upload & Analyse" });
-    return base;
-  }, [userRole]);
+      { to: "/textanalysis", label: "Upload" },
+      { to: "/insights", label: "Insights" },
+      { to: "/feedback", label: userRole === "admin" ? "Instructors" : "Feedback" },
+      { to: "/live", label: "Live Studio" },
+      { to: "/audio", label: "Audio" },
+    ],
+    [userRole]
+  );
 
   const linkClass = ({ isActive }) =>
     cn(
@@ -75,7 +82,7 @@ const Navbar = ({ userRole }) => {
       <div className="container-page flex h-18 items-center justify-between gap-4 py-3">
         <Brand demoMode={demoMode} />
 
-        <nav className="hidden items-center gap-1 xl:flex" aria-label="Primary">
+        <nav className="hidden items-center gap-1 lg:flex" aria-label="Primary">
           {links.map((link) => (
             <NavLink
               key={link.to}
@@ -116,7 +123,7 @@ const Navbar = ({ userRole }) => {
             onClick={() => setOpen((value) => !value)}
             aria-label="Toggle navigation"
             aria-expanded={open}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 xl:hidden dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 lg:hidden dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
           >
             {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
@@ -124,7 +131,7 @@ const Navbar = ({ userRole }) => {
       </div>
 
       {open ? (
-        <div className="border-t border-slate-200 bg-white xl:hidden dark:border-slate-800 dark:bg-slate-950">
+        <div className="border-t border-slate-200 bg-white lg:hidden dark:border-slate-800 dark:bg-slate-950">
           <div className="container-page flex flex-col gap-1 py-4">
             {links.map((link) => (
               <NavLink
@@ -141,7 +148,10 @@ const Navbar = ({ userRole }) => {
               {isUserLoggedIn ? (
                 <button
                   type="button"
-                  onClick={() => navigate("/profile")}
+                  onClick={() => {
+                    setOpen(false);
+                    navigate("/profile");
+                  }}
                   className="btn btn-secondary flex-1"
                 >
                   <Avatar user={currentUser} /> My account
@@ -149,7 +159,10 @@ const Navbar = ({ userRole }) => {
               ) : (
                 <button
                   type="button"
-                  onClick={() => navigate("/login")}
+                  onClick={() => {
+                    setOpen(false);
+                    navigate("/login");
+                  }}
                   className="btn btn-primary flex-1"
                 >
                   <LogIn className="h-4 w-4" /> Sign in
@@ -172,7 +185,23 @@ export const AppFooter = () => (
         </span>
         <span className="font-semibold text-slate-700 dark:text-slate-200">Parikshak AI</span>
       </div>
-      <p>AI-powered pedagogical feedback for better classrooms.</p>
+      <div className="flex flex-wrap items-center justify-center gap-4 text-xs font-medium">
+        <Link to="/textanalysis" className="hover:text-teal-700 dark:hover:text-teal-300">
+          Upload & Analyse
+        </Link>
+        <Link to="/insights" className="hover:text-teal-700 dark:hover:text-teal-300">
+          Insights
+        </Link>
+        <Link to="/feedback" className="hover:text-teal-700 dark:hover:text-teal-300">
+          Feedback
+        </Link>
+        <Link to="/live" className="hover:text-teal-700 dark:hover:text-teal-300">
+          Live Studio
+        </Link>
+        <Link to="/audio" className="hover:text-teal-700 dark:hover:text-teal-300">
+          Audio Check
+        </Link>
+      </div>
       <p className="text-xs text-slate-400 dark:text-slate-500">Evaluate. Reflect. Improve.</p>
     </div>
   </footer>

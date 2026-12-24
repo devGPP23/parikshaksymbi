@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
-import { FACE_MODEL_URL, MEDIAPIPE_WASM_URL } from "../lib/mediapipe";
+import { FaceLandmarker, FilesetResolver, PoseLandmarker } from "@mediapipe/tasks-vision";
+import { FACE_MODEL_URL, MEDIAPIPE_WASM_URL, POSE_MODEL_URL } from "../lib/mediapipe";
+import { clearTrackingOverlay, drawTrackingOverlay } from "../lib/visionOverlay";
 import {
   Activity,
   Bug,
@@ -12,7 +13,6 @@ import {
   ShieldAlert,
   Smile,
   Sparkles,
-  UserCheck,
 } from "lucide-react";
 import Navbar, { AppFooter } from "./layout/Navbar";
 import { getQuickTip } from "../services/ai";
@@ -43,7 +43,9 @@ const Live = ({ userRole }) => {
   const [isTipLoading, setIsTipLoading] = useState(false);
 
   const videoRef = useRef(null);
+  const canvasRef = useRef(null);
   const landmarkerRef = useRef(null);
+  const poseLandmarkerRef = useRef(null);
   const requestRef = useRef(null);
   const streamRef = useRef(null);
   const lastVideoTimeRef = useRef(-1);
@@ -72,6 +74,7 @@ const Live = ({ userRole }) => {
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+    clearTrackingOverlay(canvasRef.current);
     setCameraActive(false);
   }, []);
 
@@ -80,19 +83,46 @@ const Live = ({ userRole }) => {
     const loadModel = async () => {
       try {
         const filesetResolver = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
-        const landmarker = await FaceLandmarker.createFromOptions(filesetResolver, {
-          baseOptions: {
-            modelAssetPath: FACE_MODEL_URL,
-            delegate: "GPU",
-          },
-          outputFaceBlendshapes: true,
-          runningMode: "VIDEO",
-          numFaces: 1,
-        });
-        if (cancelled) return;
+        const createFace = (delegate) =>
+          FaceLandmarker.createFromOptions(filesetResolver, {
+            baseOptions: { modelAssetPath: FACE_MODEL_URL, delegate },
+            outputFaceBlendshapes: true,
+            runningMode: "VIDEO",
+            numFaces: 1,
+          });
+        const createPose = (delegate) =>
+          PoseLandmarker.createFromOptions(filesetResolver, {
+            baseOptions: { modelAssetPath: POSE_MODEL_URL, delegate },
+            runningMode: "VIDEO",
+            numPoses: 1,
+          });
+
+        let landmarker;
+        try {
+          landmarker = await createFace("GPU");
+        } catch {
+          landmarker = await createFace("CPU");
+        }
+
+        let poseLandmarker = null;
+        try {
+          poseLandmarker = await createPose("GPU");
+        } catch {
+          try {
+            poseLandmarker = await createPose("CPU");
+          } catch (poseError) {
+            console.warn("Pose landmarker unavailable:", poseError);
+          }
+        }
+        if (cancelled) {
+          landmarker?.close?.();
+          poseLandmarker?.close?.();
+          return;
+        }
         landmarkerRef.current = landmarker;
+        poseLandmarkerRef.current = poseLandmarker;
         setIsModelLoaded(true);
-        addLog("Vision model loaded.", "success");
+        addLog("Vision models loaded. Vector tracking is live.", "success");
       } catch (error) {
         console.error("MediaPipe load failed:", error);
         if (!cancelled) {
@@ -106,6 +136,10 @@ const Live = ({ userRole }) => {
     return () => {
       cancelled = true;
       stopWebcam();
+      landmarkerRef.current?.close?.();
+      poseLandmarkerRef.current?.close?.();
+      landmarkerRef.current = null;
+      poseLandmarkerRef.current = null;
     };
   }, [addLog, stopWebcam]);
 
@@ -117,7 +151,15 @@ const Live = ({ userRole }) => {
     if (video && landmarker && video.readyState >= 2) {
       if (video.currentTime !== lastVideoTimeRef.current) {
         lastVideoTimeRef.current = video.currentTime;
-        const result = landmarker.detectForVideo(video, performance.now());
+        const timestamp = performance.now();
+        const result = landmarker.detectForVideo(video, timestamp);
+        const poseResult = poseLandmarkerRef.current?.detectForVideo(video, timestamp);
+        drawTrackingOverlay(canvasRef.current, video, {
+          faceLandmarks: result.faceLandmarks?.[0],
+          poseLandmarks: poseResult?.landmarks?.[0],
+          fit: "cover",
+          mirrored: true,
+        });
 
         if (result.faceBlendshapes?.length && result.faceLandmarks?.length) {
           const shapes = result.faceBlendshapes[0].categories;
@@ -310,6 +352,14 @@ const Live = ({ userRole }) => {
                     "h-full w-full -scale-x-100 object-cover transition-opacity duration-500",
                     cameraActive ? "opacity-100" : "opacity-30"
                   )}
+                />
+                <canvas
+                  ref={canvasRef}
+                  className={cn(
+                    "pointer-events-none absolute inset-0 h-full w-full transition-opacity duration-500",
+                    cameraActive ? "opacity-100" : "opacity-0"
+                  )}
+                  aria-hidden="true"
                 />
 
                 {cameraActive ? (

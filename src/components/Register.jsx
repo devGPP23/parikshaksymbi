@@ -6,10 +6,11 @@ import { AuthShell, GoogleButton, PasswordField, RoleTabs } from "./auth/AuthShe
 import { Spinner } from "./ui/Primitives";
 
 const Register = ({ setUserRole }) => {
-  const { signupuser, loginWithGoogle, demoMode, backendMode, authProvider } = useFirebase();
+  const { signupuser, loginWithGoogle, demoMode, authProvider } = useFirebase();
   const navigate = useNavigate();
 
-  const [role, setRole] = useState("student");
+  const [role, setRole] = useState("teacher");
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -26,6 +27,10 @@ const Register = ({ setUserRole }) => {
     event.preventDefault();
     setError("");
 
+    if (name.trim().length < 2) {
+      setError("Enter your full name.");
+      return;
+    }
     if (password !== confirmPassword) {
       setError("Passwords do not match.");
       return;
@@ -37,9 +42,9 @@ const Register = ({ setUserRole }) => {
 
     setBusy(true);
     try {
-      const result = await signupuser(email.trim(), password, role);
+      const result = await signupuser(email.trim(), password, role, name.trim());
       setUserRole(result?.user?.role || role);
-      navigate("/");
+      navigate("/dashboard");
     } catch (err) {
       setError(err?.message || "Unable to create your account.");
     } finally {
@@ -53,7 +58,7 @@ const Register = ({ setUserRole }) => {
     try {
       const result = await loginWithGoogle();
       setUserRole(result?.user?.role || role);
-      navigate("/");
+      navigate("/dashboard");
     } catch (err) {
       setError(err?.message || "Google sign-up failed.");
     } finally {
@@ -64,7 +69,7 @@ const Register = ({ setUserRole }) => {
   return (
     <AuthShell
       title="Create your account"
-      subtitle="Start evaluating teaching with multimodal reports and practical coaching feedback."
+      subtitle="Start evaluating teaching with multimodal reports, grounded coaching, and voice rehearsal."
       footer={
         <>
           Already have an account?{" "}
@@ -77,10 +82,28 @@ const Register = ({ setUserRole }) => {
       <div className="space-y-5">
         <div>
           <span className="label">I am joining as</span>
-          <RoleTabs role={role} onChange={handleRoleSelection} />
+          <RoleTabs role={role} onChange={handleRoleSelection} roles={["teacher", "student"]} />
         </div>
 
         <form className="space-y-4" onSubmit={handleSubmit}>
+          <div>
+            <label htmlFor="register-name" className="label">
+              Full name
+            </label>
+            <input
+              id="register-name"
+              type="text"
+              required
+              minLength={2}
+              maxLength={120}
+              autoComplete="name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="e.g. Dr. Ananya Sharma"
+              className="input"
+            />
+          </div>
+
           <div>
             <label htmlFor="register-email" className="label">
               Email address
@@ -92,7 +115,7 @@ const Register = ({ setUserRole }) => {
               autoComplete="email"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              placeholder="you@example.com"
+              placeholder="you@school.edu"
               className="input"
             />
           </div>
@@ -125,12 +148,10 @@ const Register = ({ setUserRole }) => {
           </button>
         </form>
 
-        {demoMode || backendMode ? (
+        {demoMode ? (
           <p className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-amber-300 bg-amber-50/60 px-4 py-3 text-center text-xs font-semibold text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
             <Sparkles className="h-3.5 w-3.5" />
-            {backendMode
-              ? "Your account will be stored in PostgreSQL with a bcrypt-hashed password."
-              : "Demo mode: any valid email and 6+ character password works."}
+            Demo mode: any valid email and 6+ character password works.
           </p>
         ) : null}
 

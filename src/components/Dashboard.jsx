@@ -346,7 +346,7 @@ const Dashboard = ({ userRole }) => {
                     <EmptyState
                       icon={Users}
                       title="Sign in to track your reports"
-                      description="Your evaluation history is linked to your PostgreSQL account."
+                      description="Your evaluation history is saved to your account."
                       action={
                         <button type="button" onClick={() => navigate("/login")} className="btn btn-primary">
                           Sign in

@@ -28,37 +28,49 @@ const cosine = (left, right) => {
   return dot / Math.sqrt(leftNorm * rightNorm);
 };
 
-const INSERT_CHUNK_SQL = `
-INSERT INTO ai_chunks (
-  source_type, source_id, teacher_id, report_id, chunk_index, content,
-  start_sec, end_sec, speaker, metadata, embedding
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::vector)
-`;
+const insertChunksBatch = async (records, vectors) => {
+  if (!records.length) return 0;
+  const values = [];
+  const placeholders = [];
+  const BATCH_SIZE = 50;
 
-const insertChunks = async (chunks, { sourceType, teacherId, reportId, sourceId }) => {
-  if (!chunks.length) return 0;
-  const vectors = await embedDocuments(chunks.map((chunk) => chunk.content));
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    for (let index = 0; index < chunks.length; index += 1) {
-      const chunk = chunks[index];
-      await client.query(INSERT_CHUNK_SQL, [
-        sourceType,
-        sourceId || chunk.sourceId || null,
-        teacherId || null,
-        reportId || null,
-        chunk.chunkIndex ?? index,
-        chunk.content,
-        chunk.startSec ?? null,
-        chunk.endSec ?? null,
-        chunk.speaker ?? null,
-        JSON.stringify(chunk.metadata || {}),
-        vectorLiteral(vectors[index]),
-      ]);
+    for (let start = 0; start < records.length; start += BATCH_SIZE) {
+      values.length = 0;
+      placeholders.length = 0;
+      const slice = records.slice(start, start + BATCH_SIZE);
+      slice.forEach((entry, offset) => {
+        const base = offset * 11;
+        placeholders.push(
+          `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10},$${base + 11}::vector)`
+        );
+        const { chunk, sourceType, teacherId, reportId, sourceId, index } = entry;
+        values.push(
+          sourceType,
+          sourceId || chunk.sourceId || null,
+          teacherId || null,
+          reportId || null,
+          chunk.chunkIndex ?? index,
+          chunk.content,
+          chunk.startSec ?? null,
+          chunk.endSec ?? null,
+          chunk.speaker ?? null,
+          JSON.stringify(chunk.metadata || {}),
+          vectorLiteral(vectors[start + offset])
+        );
+      });
+      await client.query(
+        `INSERT INTO ai_chunks (
+           source_type, source_id, teacher_id, report_id, chunk_index, content,
+           start_sec, end_sec, speaker, metadata, embedding
+         ) VALUES ${placeholders.join(",")}`,
+        values
+      );
     }
     await client.query("COMMIT");
-    return chunks.length;
+    return records.length;
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
@@ -83,28 +95,39 @@ export const indexReportChunks = async ({
   const transcriptChunks = splitTranscript({ text: transcript, duration });
   const eventChunks = buildEventChunks({ events, audioTimeline });
 
-  const transcriptInserted = await insertChunks(transcriptChunks, {
-    sourceType: "transcript",
-    teacherId,
-    reportId,
-  });
-  const eventsInserted = await insertChunks(eventChunks, {
-    sourceType: "event",
-    teacherId,
-    reportId,
-  });
+  const combined = [
+    ...transcriptChunks.map((chunk, index) => ({
+      chunk,
+      index,
+      sourceType: "transcript",
+      teacherId,
+      reportId,
+    })),
+    ...eventChunks.map((chunk, index) => ({
+      chunk,
+      index,
+      sourceType: "event",
+      teacherId,
+      reportId,
+    })),
+  ];
+
+  if (combined.length) {
+    const vectors = await embedDocuments(combined.map((entry) => entry.chunk.content));
+    await insertChunksBatch(combined, vectors);
+  }
 
   return {
-    transcript: transcriptInserted,
-    events: eventsInserted,
-    total: transcriptInserted + eventsInserted,
+    transcript: transcriptChunks.length,
+    events: eventChunks.length,
+    total: combined.length,
   };
 };
 
 const candidateFilter = `(source_type IN ('transcript', 'event') AND report_id = $2)`;
 
-export const hybridSearch = async ({ query, reportId, limit = 8 }) => {
-  const queryVector = await embedQuery(query);
+export const hybridSearch = async ({ query, reportId, limit = 8, queryVector: precomputed }) => {
+  const queryVector = precomputed || (await embedQuery(query));
   const vector = vectorLiteral(queryVector);
   const ftsQuery =
     (String(query).toLowerCase().match(/[\p{L}\p{N}]+/gu) || [])

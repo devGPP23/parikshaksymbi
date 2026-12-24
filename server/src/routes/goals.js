@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { pool } from "../db.js";
 import { requireAuth } from "../auth.js";
+import { isUuid, validateUuidParams } from "../validators.js";
 
 const router = Router();
 
@@ -38,7 +39,7 @@ const updateSchema = z.object({
 router.get("/", requireAuth, async (req, res, next) => {
   try {
     const teacherId = req.query.teacherId;
-    if (!teacherId) return res.status(400).json({ error: "teacherId is required." });
+    if (!isUuid(teacherId)) return res.status(400).json({ error: "A valid teacherId is required." });
 
     const result = await pool.query(
       `SELECT g.*, t.name AS teacher_name, r.subject AS report_subject
@@ -116,7 +117,7 @@ router.post("/", requireAuth, async (req, res, next) => {
   }
 });
 
-router.patch("/:id", requireAuth, async (req, res, next) => {
+router.patch("/:id", validateUuidParams("id"), requireAuth, async (req, res, next) => {
   try {
     const parsed = updateSchema.safeParse(req.body);
     if (!parsed.success) {

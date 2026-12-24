@@ -90,7 +90,7 @@ export const AuthShell = ({ title, subtitle, children, footer, sideTitle, sideCo
           {footer ? <div className="mt-6 text-center text-sm text-slate-600 dark:text-slate-400">{footer}</div> : null}
 
           <p className="mt-8 flex items-center justify-center gap-2 text-center text-xs text-slate-500 dark:text-slate-500">
-            <ShieldCheck className="h-3.5 w-3.5" /> Your files stay in your browser unless AI is configured.
+            <ShieldCheck className="h-3.5 w-3.5" /> Video stays private in your browser; reports sync securely.
           </p>
         </div>
       </main>
@@ -99,7 +99,12 @@ export const AuthShell = ({ title, subtitle, children, footer, sideTitle, sideCo
 );
 
 export const RoleTabs = ({ role, onChange, roles = ["student", "teacher", "admin"] }) => (
-  <div className="grid grid-cols-3 gap-2 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900">
+  <div
+    className={cn(
+      "grid gap-2 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900",
+      roles.length === 2 ? "grid-cols-2" : "grid-cols-3"
+    )}
+  >
     {roles.map((value) => (
       <button
         key={value}

@@ -1,99 +1,46 @@
-const RAW_KEY = (import.meta.env.VITE_EXTERNAL_API_KEY || "").trim();
-const RAW_MODEL = (import.meta.env.VITE_GEMINI_MODEL || "gemini-3.1-flash-lite").trim();
+import { coachApi, isBackendEnabled } from "../lib/api";
 
-export const aiEnabled = Boolean(RAW_KEY);
-export const aiModel = RAW_MODEL;
-
-const MODEL_CANDIDATES = [
-  ...new Set([
-    RAW_MODEL,
-    "gemini-3.1-flash-lite",
-    "gemini-3.6-flash",
-    "gemini-flash-latest",
-  ]),
-];
+// All Gemini & Sarvam AI keys stay strictly server-side.
+// Never bundle VITE_EXTERNAL_API_KEY into the browser build.
+export const aiEnabled = false;
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, Number(value) || 0));
 const round = (value) => Math.round(Number(value) || 0);
+const demoDelay = (ms = 500) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const demoDelay = (ms = 900) => new Promise((resolve) => setTimeout(resolve, ms));
+let cachedStatus = null;
+let cachedAt = 0;
 
-export const fileToGenerativePart = async (file) => {
-  const data = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => resolve(String(reader.result).split(",")[1]);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-  return { inlineData: { data, mimeType: file.type || "application/octet-stream" } };
-};
-
-const stripFences = (text = "") =>
-  String(text)
-    .replace(/```json/gi, "")
-    .replace(/```/g, "")
-    .trim();
-
-const extractJson = (text) => {
-  const cleaned = stripFences(text);
+export const fetchAiStatus = async ({ force = false } = {}) => {
+  if (!isBackendEnabled) {
+    return {
+      mode: "rule-based",
+      llmEnabled: false,
+      chatModel: null,
+      demoSeeded: true,
+      voice: { tts: "browser", stt: "browser" },
+    };
+  }
+  const now = Date.now();
+  if (!force && cachedStatus && now - cachedAt < 30000) {
+    return cachedStatus;
+  }
   try {
-    return JSON.parse(cleaned);
+    const status = await coachApi.status();
+    cachedStatus = status;
+    cachedAt = now;
+    return status;
   } catch {
-    const start = cleaned.indexOf("{");
-    const end = cleaned.lastIndexOf("}");
-    if (start !== -1 && end > start) {
-      return JSON.parse(cleaned.slice(start, end + 1));
-    }
-    throw new Error("AI response was not valid JSON.");
+    return (
+      cachedStatus || {
+        mode: "rule-based",
+        llmEnabled: false,
+        chatModel: null,
+        demoSeeded: false,
+        voice: { tts: "browser", stt: "browser" },
+      }
+    );
   }
-};
-
-const requestModel = async (model, parts, { temperature = 0.1, json = true } = {}) => {
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${RAW_KEY}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts }],
-        generationConfig: json
-          ? { responseMimeType: "application/json", temperature }
-          : { temperature },
-      }),
-    }
-  );
-
-  if (!response.ok) {
-    let detail = `HTTP ${response.status}`;
-    try {
-      const body = await response.json();
-      detail = body?.error?.message || detail;
-    } catch {
-      /* ignore parse failure */
-    }
-    throw new Error(detail);
-  }
-
-  const data = await response.json();
-  const text = data?.candidates?.[0]?.content?.parts?.map((part) => part.text).join("") || "";
-  if (!text) throw new Error("AI returned an empty response.");
-  return json ? extractJson(text) : text;
-};
-
-export const requestGeminiJson = async (partsOrPrompt, options) => {
-  if (!aiEnabled) throw new Error("AI is not configured.");
-  const parts = typeof partsOrPrompt === "string" ? [{ text: partsOrPrompt }] : partsOrPrompt;
-  let lastError = null;
-
-  for (const model of MODEL_CANDIDATES) {
-    try {
-      return await requestModel(model, parts, options);
-    } catch (error) {
-      lastError = error;
-    }
-  }
-
-  throw lastError || new Error("AI request failed.");
 };
 
 const buildDemoTranscript = (subject) => {
@@ -110,34 +57,44 @@ const buildDemoTranscript = (subject) => {
 };
 
 export const transcribeAudio = async (file, { subject } = {}) => {
-  if (!aiEnabled) {
-    await demoDelay(1000);
-    return { text: buildDemoTranscript(subject), demo: true };
-  }
-
-  if (file.size > 18 * 1024 * 1024) {
+  if (!isBackendEnabled) {
+    await demoDelay(600);
     return {
       text: buildDemoTranscript(subject),
       demo: true,
-      error: "File is too large for inline transcription. Using a demo transcript.",
+      error: "Running in offline demo mode. Using a sample transcript — you can paste or edit it below.",
+    };
+  }
+
+  if (file.size > 44 * 1024 * 1024) {
+    return {
+      text: "",
+      demo: true,
+      error:
+        "Recording exceeds the 44 MB upload cap even after compression. Paste the transcript manually or trim the clip.",
     };
   }
 
   try {
-    const audioPart = await fileToGenerativePart(file);
-    const text = await requestGeminiJson(
-      [
-        { text: "Generate a verbatim transcription of this classroom recording. Output only the raw text, with no timestamps, labels or markdown." },
-        audioPart,
-      ],
-      { json: false, temperature: 0.1 }
-    );
-    return { text: String(text).trim(), demo: false };
-  } catch (error) {
+    const result = await coachApi.transcribeMedia(file, subject);
     return {
-      text: buildDemoTranscript(subject),
+      text: String(result?.text || "").trim(),
+      demo: Boolean(result?.demo),
+      model: result?.model || null,
+    };
+  } catch (error) {
+    if (error?.status === 401) {
+      return {
+        text: "",
+        demo: true,
+        authRequired: true,
+        error: "Sign in to enable automatic Gemini transcription, or paste/edit the transcript manually.",
+      };
+    }
+    return {
+      text: "",
       demo: true,
-      error: `Transcription failed (${error.message}). Using a demo transcript.`,
+      error: `Automatic transcription unavailable (${error.message}). You can paste or type the transcript below.`,
     };
   }
 };
@@ -216,13 +173,17 @@ const buildDemoReport = ({ transcript, reference, videoMetrics, subject }) => {
       missing_topics: missing,
       score: coverageScore,
       summary: topics.length
-        ? `The session covers most of the supplied reference outline. ${missing.length ? "A short recap can close the remaining gap." : "All listed topics were addressed."}`
+        ? `The session covers most of the supplied reference outline. ${
+            missing.length ? "A short recap can close the remaining gap." : "All listed topics were addressed."
+          }`
         : "No reference outline was supplied. Coverage is inferred from the transcript and lesson flow.",
     },
     video_analysis: hasVideo
       ? {
           body_language_score: body,
-          visual_summary: `Confident delivery with ${Math.round(focus * 100)}% focused class time and ${Math.round(board * 100)}% board work. ${
+          visual_summary: `Confident delivery with ${Math.round(focus * 100)}% focused class time and ${Math.round(
+            board * 100
+          )}% board work. ${
             reading > 0.2
               ? "Some note reading was detected, especially during explanations."
               : "Eye contact and gestures remain purposeful through most of the session."
@@ -243,38 +204,6 @@ const buildDemoReport = ({ transcript, reference, videoMetrics, subject }) => {
   };
 };
 
-const buildMetricsBlock = (videoMetrics) => {
-  const metrics = videoMetrics?.metrics || {};
-  const stats = videoMetrics?.stats || {};
-  const duration = videoMetrics?.raw_duration || 1;
-
-  const boardRatio = metrics.boardRatio ?? 0;
-  const focusRatio = metrics.focusRatio ?? 0;
-  const happyRatio = metrics.happyRatio ?? 0;
-  const readingRatio = metrics.readingRatio ?? 0;
-  const gesturesPerMin = stats.writing_count ? stats.writing_count / (duration / 60) : 0;
-
-  const engagement = Math.min(100, 60 + (gesturesPerMin > 8 ? 20 : 0) + (focusRatio + boardRatio > 0.8 ? 20 : 0));
-  const delivery = Math.min(100, 50 + (boardRatio > 0.15 ? 25 : 0) + (focusRatio > 0.4 ? 25 : 0));
-  let professionalism = 80;
-  if (happyRatio > 0.1) professionalism += 20;
-  if ((metrics.postureRatio ?? 0) > 0.4) professionalism -= 10;
-  if (readingRatio > 0.3) professionalism -= 20;
-  professionalism = Math.max(0, Math.min(100, professionalism));
-
-  return {
-    boardRatio,
-    focusRatio,
-    happyRatio,
-    readingRatio,
-    gesturesPerMin,
-    engagement,
-    delivery,
-    professionalism,
-    events: videoMetrics?.events || [],
-  };
-};
-
 export const evaluateLecture = async ({
   transcript,
   reference,
@@ -283,119 +212,30 @@ export const evaluateLecture = async ({
   subject,
   teacherName,
 }) => {
-  const metricBlock = buildMetricsBlock(videoMetrics);
-  const hasVideo = Boolean(
-    videoMetrics?.raw_duration || videoMetrics?.events?.length || videoMetrics?.metrics
-  );
-
-  if (!aiEnabled) {
-    await demoDelay(1200);
+  if (!isBackendEnabled) {
+    await demoDelay(700);
     return buildDemoReport({ transcript, reference, videoMetrics, subject });
   }
 
-  const systemPrompt = `
-You are "Parikshak AI", an expert pedagogical coach.
-Analyse the teacher using:
-1. The audio transcript (lecture content).
-2. Video behavioural metrics (body language and emotion).
-3. Optional reference syllabus (PDF or text).
-
-CRITICAL RULES:
-- Use only content present in the transcript. Never invent topics.
-- If the transcript is about coding, do not discuss physics. Stay grounded in the supplied material.
-- Be specific, constructive and practical.
-- ${hasVideo
-    ? "Video behavioural metrics are supplied. You may analyse gaze, posture and board work from those metrics."
-    : "No video was supplied. Do NOT infer gaze, posture, body language, emotion or board work. Set body_language_score to null, visual_summary to 'No video was supplied, so visual behaviour was not evaluated.', and rubric_breakdown to 'Not evaluated.'"}
-
-Return strictly valid JSON with this schema:
-{
-  "subject": "Inferred topic (1-3 words, from transcript)",
-  "overall_rating": (number 1-5),
-  "improvement_percentage": (integer),
-  "text_analysis": {
-    "semantic_parsing": "Analyse student doubts. If none, say 'No doubts raised'.",
-    "syllabus_coverage": "Covered vs expected topics when a reference is supplied.",
-    "suitable_examples": "Quality and relevance of examples.",
-    "content_simplification": "How well complex topics were simplified.",
-    "doubt_resolution_quality": "Review of answers to student doubts."
-  },
-  "metrics": {
-    "clarity_score": (0-100),
-    "example_quality": (0-100),
-    "doubt_resolution": (0-100),
-    "student_engagement": (0-100),
-    "content_simplification": (0-100),
-    "Areas to Improve": "Specific feedback",
-    "Way to improve": "Actionable tips"
-  },
-  "syllabus_coverage": {
-    "covered_topics": ["topic"],
-    "missing_topics": ["topic"],
-    "score": (0-100),
-    "summary": "Brief comparison"
-  },
-  "video_analysis": {
-    "body_language_score": (0-100),
-    "visual_summary": "Pointwise visual report",
-    "rubric_breakdown": "Engagement: ${metricBlock.engagement}/100, Delivery: ${metricBlock.delivery}/100, Professionalism: ${metricBlock.professionalism}/100"
-  },
-  "timeline_narrative": "Story of the class based on the timeline analysis."
-}`;
-
-  const userPrompt = `
-Act as "Parikshak AI", a supportive pedagogical coach.
-
-Teacher: ${teacherName || "Not specified"}
-Subject hint: ${subject || "Not specified"}
-
-## VISUAL METRICS
-${hasVideo
-    ? `- Teaching score (focus + board): ${Math.round((metricBlock.boardRatio + metricBlock.focusRatio) * 100)}%
-- Happiness: ${Math.round(metricBlock.happyRatio * 100)}%
-- Reading notes: ${Math.round(metricBlock.readingRatio * 100)}%
-- Engagement: ${metricBlock.engagement}/100 (gestures: ${metricBlock.gesturesPerMin.toFixed(1)}/min)
-- Delivery: ${metricBlock.delivery}/100
-- Professionalism: ${metricBlock.professionalism}/100`
-    : "No video supplied. Do not analyse visual behaviour. Use null for body_language_score."}
-
-## TIMELINE EVENTS
-${JSON.stringify(metricBlock.events.slice(0, 80))}
-
-## TRANSCRIPT
-${String(transcript || "").slice(0, 15000)}
-
-## REFERENCE MATERIAL
-${reference || (pdfFile ? "See the attached PDF." : "None")}
-
-${hasVideo
-    ? "Write the visual summary as a concise pointwise report covering executive summary, emotion, posture and multimodal board-vs-speech balance."
-    : "Do not create a visual summary. Return visual_summary and rubric_breakdown as 'Not evaluated.'"}
-`;
-
-  const parts = [{ text: systemPrompt }, { text: userPrompt }];
-  if (pdfFile) {
-    try {
-      parts.push(await fileToGenerativePart(pdfFile));
-      parts.push({ text: "Use the attached PDF as the syllabus or reference material." });
-    } catch {
-      /* continue without PDF */
-    }
-  }
-
   try {
-    const parsed = await requestGeminiJson(parts, { temperature: 0.1, json: true });
-    return {
-      demo: false,
-      ...parsed,
-      overall_rating: clamp(parsed.overall_rating ?? 3.5, 1, 5),
-      improvement_percentage: clamp(parsed.improvement_percentage ?? 15, 0, 100),
-    };
+    const data = await coachApi.evaluateLecture({
+      transcript,
+      reference,
+      pdfFile,
+      videoMetrics,
+      subject,
+      teacherName,
+    });
+    return data.report;
   } catch (error) {
     return {
       ...buildDemoReport({ transcript, reference, videoMetrics, subject }),
       demo: true,
-      demoReason: `AI request failed: ${error.message}`,
+      authRequired: error?.status === 401,
+      demoReason:
+        error?.status === 401
+          ? "Sign in to generate a real Gemini AI evaluation."
+          : `AI evaluation unavailable: ${error.message}`,
     };
   }
 };
@@ -414,13 +254,15 @@ const buildDemoAudioReport = ({ duration, signalMetrics, timeline }) => {
         confidence: Number(segment.confidence) || 0.6,
         content: segment.content || "Teacher-led explanation with student participation.",
       }))
-    : Array.from({ length: Math.ceil(safeDuration / 60) }).slice(0, 6).map((_, index) => ({
-        start: index * 60,
-        end: Math.min((index + 1) * 60, safeDuration),
-        speaker: "Teacher",
-        emotion: index % 3 === 0 ? "Energetic" : index % 3 === 1 ? "Clear" : "Engaged",
-        content: "Explains the concept, checks understanding and connects it to an example.",
-      }));
+    : Array.from({ length: Math.ceil(safeDuration / 60) })
+        .slice(0, 6)
+        .map((_, index) => ({
+          start: index * 60,
+          end: Math.min((index + 1) * 60, safeDuration),
+          speaker: "Teacher",
+          emotion: index % 3 === 0 ? "Energetic" : index % 3 === 1 ? "Clear" : "Engaged",
+          content: "Explains the concept, checks understanding and connects it to an example.",
+        }));
 
   return {
     demo: true,
@@ -441,87 +283,125 @@ const buildDemoAudioReport = ({ duration, signalMetrics, timeline }) => {
   };
 };
 
-export const generateAudioReport = async ({ file, duration, signalMetrics, transcript, timeline }) => {
-  if (!aiEnabled) {
-    await demoDelay(700);
+export const generateAudioReport = async ({
+  file,
+  duration,
+  signalMetrics,
+  transcript,
+  timeline,
+}) => {
+  if (!isBackendEnabled) {
+    await demoDelay(500);
     return buildDemoAudioReport({ duration, signalMetrics, timeline });
   }
-
-  if (!file || file.size > 18 * 1024 * 1024) {
-    return buildDemoAudioReport({ duration, signalMetrics, timeline });
-  }
-
-  const prompt = `
-You are an expert classroom pedagogical analyst.
-Analyse this ${Math.round(duration || 0)}s extract of a classroom session.
-
-Signal metrics:
-- Average pitch: ${round(signalMetrics?.avgPitch)} Hz
-- Estimated pace: ${round(signalMetrics?.estimatedPace)} bpm
-
-Transcript excerpt:
-${String(transcript || "").slice(0, 6000) || "Not available"}
-
-Tasks:
-1. Diarization: distinguish teacher and student.
-2. Interaction timeline with start/end times.
-3. Emotion analysis for each segment.
-4. Identify disturbances or interruptions.
-
-Return strictly this JSON:
-{
-  "timeline": [
-    { "start": 0, "end": 15, "speaker": "Teacher", "emotion": "Energetic", "content": "Brief summary" }
-  ],
-  "disturbances": [
-    { "start": 45, "end": 50, "type": "Loud chatter" }
-  ],
-  "metrics": {
-    "teacher_clarity": (1-10),
-    "student_engagement": (1-10),
-    "interaction_quality": (1-10)
-  },
-  "summary": "Concise summary.",
-  "feedback": "Actionable feedback for the teacher."
-}`;
 
   try {
-    const audioPart = await fileToGenerativePart(file);
-    const parsed = await requestGeminiJson([{ text: prompt }, audioPart], {
-      temperature: 0.1,
-      json: true,
+    const uploadableFile = file && file.size <= 15 * 1024 * 1024 ? file : null;
+    const data = await coachApi.audioReport({
+      file: uploadableFile,
+      duration,
+      signalMetrics,
+      transcript,
+      timeline,
     });
-    return { demo: false, ...parsed };
+    return data.report;
   } catch (error) {
     return {
       ...buildDemoAudioReport({ duration, signalMetrics, timeline }),
-      demoReason: `AI request failed: ${error.message}`,
+      demo: true,
+      demoReason:
+        error?.status === 401
+          ? "Sign in to unlock Gemini audio interpretation."
+          : `AI audio analysis unavailable: ${error.message}`,
     };
   }
 };
 
 export const getQuickTip = async ({ emotion, movement, gaze }) => {
+  const lowerGaze = String(gaze || "").toLowerCase();
   const localTips = {
-    Happy: "Your positive energy is landing well. Turn that smile into a question to keep students active.",
-    Neutral: "Brighten your expression and add a short story or example to lift the room's energy.",
+    Happy:
+      "Your positive energy is landing well. Turn that smile into a question to keep students active.",
+    Neutral:
+      "Brighten your expression and add a short story or example to lift the room's energy.",
   };
   const fallback =
     movement === "Stationary"
       ? "Move a few steps toward the class and gesture toward the board to reset attention."
-      : gaze === "Reading / Looking Down"
+      : lowerGaze.includes("reading") || lowerGaze.includes("down")
         ? "Lift your eyes after each sentence and make contact with three different students."
-        : localTips[emotion] || "Pause, breathe, and ask one quick question to check understanding.";
+        : localTips[emotion] ||
+          "Pause, breathe, and ask one quick question to check understanding.";
 
-  if (!aiEnabled) return fallback;
+  if (!isBackendEnabled) return fallback;
 
   try {
-    const text = await requestGeminiJson(
-      `I am a teacher. Current state: dominant emotion is ${emotion}, movement is ${movement}, gaze is ${gaze}. Give me one short sentence (max 20 words) on how to improve right now. Return plain text only.`,
-      { json: false, temperature: 0.4 }
-    );
-    return String(text).trim().replace(/^['"]|['"]$/g, "") || fallback;
+    const data = await coachApi.quickTip({ emotion, movement, gaze });
+    return String(data?.tip || "").trim() || fallback;
   } catch {
     return fallback;
+  }
+};
+
+export const evaluateFeynmanLocal = (text) => {
+  const clean = String(text || "").trim();
+  const words = clean.match(/[\p{L}\p{N}']+/gu) || [];
+  const sentences = clean
+    .split(/[.!?…।]+/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+  const averageSentence = words.length / Math.max(1, sentences.length);
+  const longWords = [...new Set(words.filter((word) => word.length > 12))].slice(0, 6);
+  const examples = (
+    clean.match(/for example|for instance|such as|imagine|think of|like a/gi) || []
+  ).length;
+  const analogies = (clean.match(/similar to|think of it as|like a|imagine/gi) || []).length;
+  const jargonPenalty = Math.min(16, longWords.length * 3);
+  const sentencePenalty = Math.max(0, averageSentence - 16) * 1.6;
+  const score = Math.round(
+    Math.min(98, Math.max(35, 86 - sentencePenalty - jargonPenalty + examples * 5 + analogies * 3))
+  );
+
+  const feedback = [];
+  if (averageSentence > 22) {
+    feedback.push("Shorten sentences so a younger student can follow one idea at a time.");
+  }
+  if (longWords.length > 2) feedback.push(`Unpack jargon: ${longWords.join(", ")}.`);
+  if (!examples) feedback.push("Add one concrete example or analogy.");
+  if (score >= 80) {
+    feedback.push("Clear enough for a first explanation. Now say it aloud in under two minutes.");
+  }
+  if (!feedback.length) {
+    feedback.push("Good structure. Add a check-for-understanding question at the end.");
+  }
+
+  return {
+    mode: "local",
+    score,
+    averageSentence: Number(averageSentence.toFixed(1)),
+    examples,
+    longWords,
+    feedback,
+    questions: [
+      "Why does that step matter?",
+      `What happens if we remove ${longWords[0] || "that step"}?`,
+      "Can you give a completely different example?",
+    ],
+  };
+};
+
+export const evaluateFeynmanExplanation = async ({ concept, explanation }) => {
+  const local = evaluateFeynmanLocal(explanation);
+  if (!isBackendEnabled) return local;
+  try {
+    const ai = await coachApi.feynman({ concept, explanation });
+    return {
+      ...local,
+      ...ai,
+      averageSentence: local.averageSentence,
+    };
+  } catch {
+    return local;
   }
 };
 

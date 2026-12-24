@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { KeyRound, LogIn, Sparkles } from "lucide-react";
 import { useFirebase } from "../context/Firebase";
+import { fetchAiStatus } from "../services/ai";
 import { AuthShell, GoogleButton, PasswordField, RoleTabs } from "./auth/AuthShell";
 import { Spinner } from "./ui/Primitives";
 
@@ -11,11 +12,25 @@ const Login = ({ setUserRole }) => {
   const navigate = useNavigate();
 
   const storedRole = window.localStorage.getItem("userRole");
-  const [role, setRole] = useState(["student", "teacher", "admin"].includes(storedRole) ? storedRole : "student");
+  const [role, setRole] = useState(
+    ["student", "teacher"].includes(storedRole) ? storedRole : "student"
+  );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [demoSeeded, setDemoSeeded] = useState(false);
+
+  useEffect(() => {
+    if (!backendMode) return undefined;
+    let active = true;
+    fetchAiStatus().then((status) => {
+      if (active) setDemoSeeded(Boolean(status?.demoSeeded));
+    });
+    return () => {
+      active = false;
+    };
+  }, [backendMode]);
 
   const handleRoleSelection = (selectedRole) => {
     setRole(selectedRole);
@@ -30,7 +45,7 @@ const Login = ({ setUserRole }) => {
     try {
       const result = await loginuser(email.trim(), password, role);
       setUserRole(result?.user?.role || role);
-      navigate("/");
+      navigate("/dashboard");
     } catch (err) {
       setError(err?.message || "Unable to sign in. Please check your credentials.");
     } finally {
@@ -44,7 +59,7 @@ const Login = ({ setUserRole }) => {
     try {
       const result = await loginWithGoogle();
       setUserRole(result?.user?.role || role);
-      navigate("/");
+      navigate("/dashboard");
     } catch (err) {
       setError(err?.message || "Google sign-in failed.");
     } finally {
@@ -53,15 +68,15 @@ const Login = ({ setUserRole }) => {
   };
 
   const fillDemo = () => {
-    setEmail("demo@parikshak.ai");
-    setPassword("demo123");
+    setEmail("teacher@parikshak.ai");
+    setPassword("teacher123");
     setError("");
   };
 
   return (
     <AuthShell
       title="Welcome back"
-      subtitle="Sign in to save reviews and keep your evaluation history in one place."
+      subtitle="Sign in to run AI lecture evaluations, grounded coaching, and save your teaching history."
       footer={
         <>
           Don&apos;t have an account?{" "}
@@ -78,10 +93,12 @@ const Login = ({ setUserRole }) => {
       ) : null}
 
       <div className="space-y-5">
-        <div>
-          <span className="label">I am signing in as</span>
-          <RoleTabs role={role} onChange={handleRoleSelection} />
-        </div>
+        {!backendMode ? (
+          <div>
+            <span className="label">I am signing in as</span>
+            <RoleTabs role={role} onChange={handleRoleSelection} roles={["student", "teacher"]} />
+          </div>
+        ) : null}
 
         <form className="space-y-4" onSubmit={handleSubmit}>
           <div>
@@ -95,7 +112,7 @@ const Login = ({ setUserRole }) => {
               autoComplete="email"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              placeholder="you@example.com"
+              placeholder="you@school.edu"
               className="input"
             />
           </div>
@@ -115,11 +132,11 @@ const Login = ({ setUserRole }) => {
 
           <button type="submit" disabled={busy} className="btn btn-primary w-full py-3">
             {busy ? <Spinner /> : <LogIn className="h-4 w-4" />}
-            {busy ? "Signing in…" : `Sign in as ${role}`}
+            {busy ? "Signing in…" : "Sign in"}
           </button>
         </form>
 
-        {demoMode || backendMode ? (
+        {demoMode || demoSeeded ? (
           <button
             type="button"
             onClick={fillDemo}
@@ -127,7 +144,7 @@ const Login = ({ setUserRole }) => {
           >
             <Sparkles className="h-3.5 w-3.5" />
             {backendMode
-              ? "Use seeded demo account: demo@parikshak.ai / demo123"
+              ? "Try demo teacher account (teacher@parikshak.ai)"
               : "Demo mode: use any email and a 6+ character password"}
           </button>
         ) : null}
@@ -144,15 +161,9 @@ const Login = ({ setUserRole }) => {
           </>
         ) : null}
 
-        {backendMode ? (
+        {demoMode ? (
           <p className="flex items-center justify-center gap-2 text-center text-xs text-slate-500 dark:text-slate-400">
-            <KeyRound className="h-3.5 w-3.5" /> Connected to PostgreSQL auth API. Use the seeded demo,
-            teacher@parikshak.ai / teacher123, or admin@parikshak.ai / admin123.
-          </p>
-        ) : demoMode ? (
-          <p className="flex items-center justify-center gap-2 text-center text-xs text-slate-500 dark:text-slate-400">
-            <KeyRound className="h-3.5 w-3.5" /> Firebase keys are not configured, so this is a local demo
-            session.
+            <KeyRound className="h-3.5 w-3.5" /> Running in local demo mode.
           </p>
         ) : null}
       </div>

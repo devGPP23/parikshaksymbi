@@ -18,7 +18,8 @@ import {
   Zap,
 } from "lucide-react";
 import Navbar, { AppFooter } from "./layout/Navbar";
-import { aiEnabled, generateAudioReport } from "../services/ai";
+import { fetchAiStatus, generateAudioReport } from "../services/ai";
+import { prepareAudioForUpload } from "../lib/audioExtract";
 import { formatBytes, formatClock } from "../lib/format";
 import {
   EmptyState,
@@ -245,7 +246,18 @@ const Audio = ({ userRole }) => {
   const [coachingCues, setCoachingCues] = useState([]);
   const [report, setReport] = useState(null);
   const [error, setError] = useState("");
+  const [serverAi, setServerAi] = useState(false);
   const waveformRef = useRef(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchAiStatus().then((info) => {
+      if (active) setServerAi(Boolean(info?.llmEnabled));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     drawWaveform(waveformRef.current, waveform);
@@ -267,6 +279,7 @@ const Audio = ({ userRole }) => {
 
   const pickFile = (selected) => {
     if (!selected) return;
+    if (audioUrl) URL.revokeObjectURL(audioUrl);
     setFile(selected);
     setAudioUrl(URL.createObjectURL(selected));
     setStatus("idle");
@@ -299,11 +312,12 @@ const Audio = ({ userRole }) => {
     setCoachingCues([]);
     setReport(null);
 
+    let audioContext = null;
     try {
       addLog("Decoding audio locally…");
       const arrayBuffer = await file.arrayBuffer();
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-      const audioContext = new AudioContextClass();
+      audioContext = new AudioContextClass();
       const audioBuffer = await audioContext.decodeAudioData(arrayBuffer.slice(0));
       const duration = audioBuffer.duration;
       const data = audioBuffer.getChannelData(0);
@@ -461,10 +475,16 @@ const Audio = ({ userRole }) => {
 
       setProgress(72);
       addLog("Generating pedagogical report…");
+      const { audioFile } = await prepareAudioForUpload(file);
       const analysis = await generateAudioReport({
-        file,
+        file: audioFile || file,
         duration,
-        signalMetrics: { avgPitch, estimatedPace },
+        signalMetrics: {
+          avgPitch,
+          estimatedPace,
+          speechRatio: pauseInventory.speechRatio,
+          pauses: pauseInventory.pauseCount,
+        },
         transcript: "",
         timeline: finalTimeline,
       });
@@ -476,7 +496,11 @@ const Audio = ({ userRole }) => {
       setReport({ ...analysis, timeline: reportTimeline, disturbances: finalDisturbances });
       setProgress(100);
       setStatus("success");
-      addLog(aiEnabled ? "AI report received." : "Demo coaching report generated locally.");
+      addLog(
+        analysis?.demo
+          ? "Local coaching summary generated."
+          : "AI audio interpretation received from Gemini."
+      );
     } catch (err) {
       console.error(err);
       setError(
@@ -487,6 +511,8 @@ const Audio = ({ userRole }) => {
       setStatus("error");
       setProgress(0);
       addLog("Analysis failed.");
+    } finally {
+      audioContext?.close?.().catch(() => {});
     }
   };
 
@@ -533,8 +559,9 @@ const Audio = ({ userRole }) => {
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <StatusPill tone="slate">Local signal check</StatusPill>
-              <StatusPill tone={aiEnabled ? "teal" : "amber"}>
-                <Sparkles className="h-3.5 w-3.5" /> {aiEnabled ? "Gemini connected" : "Demo report mode"}
+              <StatusPill tone={serverAi ? "teal" : "amber"}>
+                <Sparkles className="h-3.5 w-3.5" />{" "}
+                {serverAi ? "Gemini AI ready" : "Local analysis mode"}
               </StatusPill>
               {SERVER_URL ? (
                 <StatusPill tone="sky">
@@ -671,9 +698,8 @@ const Audio = ({ userRole }) => {
                 ))}
               </ul>
               <p className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-relaxed text-slate-500 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400">
-                Local metrics are estimates. We do not score emotion or anger. Add a Gemini key for AI
-                interpretation, or deploy <code className="font-mono">server.py</code> and set{" "}
-                <code className="font-mono">VITE_AUDIO_SERVER_URL</code> for model-based streaming.
+                Signal metrics are measured locally in your browser without punitive emotion scoring.
+                Sign in to combine local acoustics with Gemini classroom interaction analysis.
               </p>
             </div>
 

@@ -3,10 +3,39 @@ import bcrypt from "bcryptjs";
 
 const { Pool } = pg;
 
+const rawConnectionString = (process.env.DATABASE_URL || "").trim();
+const isLocalDb =
+  !rawConnectionString || /@(localhost|127\.0\.0\.1|db)(:|\/|$)/i.test(rawConnectionString);
+const useSsl =
+  process.env.DATABASE_SSL === "true" ||
+  /sslmode=(require|verify-ca|verify-full)/i.test(rawConnectionString) ||
+  (process.env.NODE_ENV === "production" &&
+    !isLocalDb &&
+    process.env.DATABASE_SSL !== "false");
+
+// Strip sslmode from URL when passing explicit ssl config to avoid pg v9 deprecation warnings.
+const sanitizeConnectionString = (url) => {
+  if (!url || !useSsl) return url;
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.delete("sslmode");
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+};
+
+export const demoSeedingEnabled =
+  process.env.SEED_DEMO_DATA !== undefined
+    ? process.env.SEED_DEMO_DATA === "true"
+    : process.env.NODE_ENV !== "production";
+
 export const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  max: 10,
+  connectionString: sanitizeConnectionString(rawConnectionString),
+  max: Number(process.env.PG_POOL_MAX) || 10,
   idleTimeoutMillis: 30000,
+  connectionTimeoutMillis: 10000,
+  ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
 });
 
 pool.on("error", (error) => {
@@ -179,7 +208,16 @@ CREATE INDEX IF NOT EXISTS coaching_goals_teacher_idx ON coaching_goals (teacher
 `;
 
 export async function initDb() {
-  await pool.query(TABLES_SQL);
+  try {
+    await pool.query(TABLES_SQL);
+  } catch (error) {
+    if (String(error?.message || "").includes("vector")) {
+      console.error(
+        "pgvector extension is required. Use a PostgreSQL database with pgvector enabled (e.g. Neon, Supabase, or pgvector/pgvector:pg16)."
+      );
+    }
+    throw error;
+  }
   await seedDb();
 }
 
@@ -264,6 +302,23 @@ const SEED_REPORT = {
 };
 
 async function seedDb() {
+  const adminEmail = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+  const adminPassword = (process.env.ADMIN_PASSWORD || "").trim();
+  const adminName = (process.env.ADMIN_NAME || "Platform Admin").trim();
+  if (adminEmail && adminPassword.length >= 6) {
+    const hash = await bcrypt.hash(adminPassword, 10);
+    await pool.query(
+      `INSERT INTO users (email, password_hash, full_name, role)
+       VALUES ($1, $2, $3, 'admin')
+       ON CONFLICT (email) DO NOTHING`,
+      [adminEmail, hash, adminName]
+    );
+  }
+
+  if (!demoSeedingEnabled) {
+    return;
+  }
+
   for (const [email, password, fullName, role] of SEED_USERS) {
     const hash = await bcrypt.hash(password, 10);
     await pool.query(

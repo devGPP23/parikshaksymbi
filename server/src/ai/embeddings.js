@@ -15,6 +15,7 @@ const STOPWORDS = new Set(
 
 let embedder = null;
 let warned = false;
+let activeMode = "local-hash";
 
 if (GEMINI_API_KEY) {
   try {
@@ -23,12 +24,13 @@ if (GEMINI_API_KEY) {
       model: EMBEDDING_MODEL,
       outputDimensionality: EMBEDDING_DIM,
     });
+    activeMode = "gemini";
   } catch (error) {
     console.warn("Gemini embeddings unavailable, using local hashed embeddings:", error.message);
   }
 }
 
-export const embeddingMode = embedder ? "gemini" : "local-hash";
+export const embeddingMode = activeMode;
 
 const hashIndex = (value) => {
   const digest = crypto.createHash("sha256").update(value).digest();
@@ -71,8 +73,10 @@ export const embedDocuments = async (texts) => {
   if (embedder && texts.length) {
     try {
       const vectors = await embedder.embedDocuments(texts);
+      activeMode = "gemini";
       return vectors.map(normalize);
     } catch (error) {
+      activeMode = "local-hash";
       if (!warned) {
         warned = true;
         console.warn(
@@ -88,8 +92,11 @@ export const embedDocuments = async (texts) => {
 export const embedQuery = async (text) => {
   if (embedder) {
     try {
-      return normalize(await embedder.embedQuery(text));
+      const vector = normalize(await embedder.embedQuery(text));
+      activeMode = "gemini";
+      return vector;
     } catch (error) {
+      activeMode = "local-hash";
       if (!warned) {
         warned = true;
         console.warn("Gemini query embedding failed; using local hashed embedding:", error.message);
@@ -100,8 +107,8 @@ export const embedQuery = async (text) => {
 };
 
 export const embeddingInfo = () => ({
-  mode: embeddingMode,
-  model: embedder ? EMBEDDING_MODEL : "local-hash-768",
+  mode: activeMode,
+  model: activeMode === "gemini" ? EMBEDDING_MODEL : "local-hash-768",
   dimensions: EMBEDDING_DIM,
   llmEnabled,
 });

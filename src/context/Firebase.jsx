@@ -179,6 +179,25 @@ export const FirebaseProvider = ({ children }) => {
 
   const addTeacher = useCallback(async (teacherData) => addTeacherRecord(teacherData), []);
 
+  const updateDisplayName = useCallback(
+    async (name) => {
+      const clean = String(name || "").trim();
+      if (!clean) throw new Error("Enter a valid name.");
+      if (isBackendEnabled) {
+        const result = await backendApi.updateProfile({ name: clean });
+        setBackendUser(result.user);
+        return result.user;
+      }
+      if (demoUser) {
+        const next = { ...demoUser, displayName: clean };
+        setDemoSession(next);
+        return next;
+      }
+      return currentUser;
+    },
+    [demoUser, setDemoSession, currentUser]
+  );
+
   const currentUser = isBackendEnabled ? backendUser : isFirebaseEnabled ? firebaseUser : demoUser;
   const value = useMemo(
     () => ({
@@ -193,8 +212,9 @@ export const FirebaseProvider = ({ children }) => {
       loginWithGoogle,
       logout,
       addTeacher,
+      updateDisplayName,
     }),
-    [currentUser, authReady, signupuser, loginuser, loginWithGoogle, logout, addTeacher]
+    [currentUser, authReady, signupuser, loginuser, loginWithGoogle, logout, addTeacher, updateDisplayName]
   );
 
   return <FirebaseContext.Provider value={value}>{children}</FirebaseContext.Provider>;

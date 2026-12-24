@@ -1,12 +1,15 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
+  Activity,
   BarChart3,
   BookOpenCheck,
+  Check,
   KeyRound,
   LayoutDashboard,
   LogIn,
   LogOut,
+  MessageSquarePlus,
   Moon,
   ShieldCheck,
   Sparkles,
@@ -18,7 +21,7 @@ import { useFirebase } from "../context/Firebase";
 import { useTheme } from "../context/ThemeContext";
 import { PageHeader, Spinner, StatusPill, cn } from "./ui/Primitives";
 import { initials } from "../lib/format";
-import { aiEnabled } from "../services/ai";
+import { fetchAiStatus } from "../services/ai";
 import { backendApi } from "../lib/api";
 import { PasswordField } from "./auth/AuthShell";
 
@@ -32,18 +35,48 @@ const QUICK_LINKS = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { to: "/textanalysis", label: "Upload & Analyse", icon: BookOpenCheck },
   { to: "/insights", label: "Instructor Insights", icon: BarChart3 },
+  { to: "/feedback", label: "Feedback Portal", icon: MessageSquarePlus },
+  { to: "/live", label: "Live Studio", icon: Activity },
 ];
 
 const Profile = ({ userRole }) => {
   const navigate = useNavigate();
-  const { currentUser, isUserLoggedIn, demoMode, backendMode, authProvider, logout } = useFirebase();
+  const {
+    currentUser,
+    isUserLoggedIn,
+    demoMode,
+    backendMode,
+    authProvider,
+    logout,
+    updateDisplayName,
+  } = useFirebase();
   const { theme, setTheme } = useTheme();
   const [busy, setBusy] = useState(false);
+  const [aiStatus, setAiStatus] = useState(null);
+
+  const [displayName, setDisplayName] = useState(currentUser?.displayName || "");
+  const [nameBusy, setNameBusy] = useState(false);
+  const [nameMessage, setNameMessage] = useState(null);
+
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordMessage, setPasswordMessage] = useState(null);
+
+  useEffect(() => {
+    setDisplayName(currentUser?.displayName || "");
+  }, [currentUser?.displayName]);
+
+  useEffect(() => {
+    let active = true;
+    fetchAiStatus().then((status) => {
+      if (active) setAiStatus(status);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const activeRole = ROLES.find((role) => role.id === userRole) || ROLES[0];
   const name = currentUser?.displayName || "Guest user";
@@ -60,6 +93,24 @@ const Profile = ({ userRole }) => {
       navigate("/");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleNameSave = async (event) => {
+    event.preventDefault();
+    setNameMessage(null);
+    if (displayName.trim().length < 2) {
+      setNameMessage({ tone: "rose", text: "Name must be at least 2 characters." });
+      return;
+    }
+    setNameBusy(true);
+    try {
+      await updateDisplayName(displayName.trim());
+      setNameMessage({ tone: "teal", text: "Profile name updated." });
+    } catch (error) {
+      setNameMessage({ tone: "rose", text: error?.message || "Could not update name." });
+    } finally {
+      setNameBusy(false);
     }
   };
 
@@ -82,7 +133,10 @@ const Profile = ({ userRole }) => {
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      setPasswordMessage({ tone: "teal", text: "Password updated. Use it the next time you sign in." });
+      setPasswordMessage({
+        tone: "teal",
+        text: "Password updated. Use it the next time you sign in.",
+      });
     } catch (error) {
       setPasswordMessage({ tone: "rose", text: error.message });
     } finally {
@@ -100,9 +154,7 @@ const Profile = ({ userRole }) => {
           description={
             demoMode
               ? "Manage your profile, role and appearance preferences. Everything is stored locally in demo mode."
-              : backendMode
-                ? "Your account is stored in PostgreSQL. Role and permissions are enforced by the backend API."
-                : "Manage your profile and appearance preferences. Your account is stored in Firebase."
+              : "Manage your profile, password and appearance preferences."
           }
           actions={
             isUserLoggedIn ? (
@@ -122,9 +174,11 @@ const Profile = ({ userRole }) => {
             <div className="rounded-2xl bg-teal-50 p-4 text-teal-700 dark:bg-teal-500/10 dark:text-teal-300">
               <UserRound className="h-8 w-8" />
             </div>
-            <h2 className="text-xl font-bold text-slate-900 dark:text-white">You are browsing as a guest</h2>
+            <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+              You are browsing as a guest
+            </h2>
             <p className="max-w-md text-sm text-slate-600 dark:text-slate-400">
-              Sign in to keep your role, submit reviews and save evaluation reports against an account.
+              Sign in to unlock Gemini evaluations, Sarvam voice coaching, reviews and saved history.
             </p>
             <button type="button" onClick={() => navigate("/login")} className="btn btn-primary">
               <LogIn className="h-4 w-4" /> Sign in
@@ -147,7 +201,9 @@ const Profile = ({ userRole }) => {
                 )}
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="truncate text-2xl font-bold text-slate-900 dark:text-white">{name}</h2>
+                    <h2 className="truncate text-2xl font-bold text-slate-900 dark:text-white">
+                      {name}
+                    </h2>
                     <StatusPill tone="teal">
                       <ShieldCheck className="h-3.5 w-3.5" /> {activeRole.label}
                     </StatusPill>
@@ -156,11 +212,47 @@ const Profile = ({ userRole }) => {
                   <p className="mt-1 truncate text-sm text-slate-600 dark:text-slate-400">
                     {currentUser?.email || "No email available"}
                   </p>
-                  <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
-                    User ID: <span className="font-mono">{currentUser?.uid || "local-demo"}</span>
-                  </p>
                 </div>
               </div>
+
+              <form
+                onSubmit={handleNameSave}
+                className="mt-6 border-t border-slate-200 pt-6 dark:border-slate-800"
+              >
+                <label htmlFor="profile-name" className="label">
+                  Display name
+                </label>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    id="profile-name"
+                    type="text"
+                    value={displayName}
+                    onChange={(event) => setDisplayName(event.target.value)}
+                    minLength={2}
+                    maxLength={120}
+                    className="input flex-1"
+                  />
+                  <button
+                    type="submit"
+                    disabled={nameBusy || displayName.trim() === name}
+                    className="btn btn-secondary shrink-0"
+                  >
+                    {nameBusy ? <Spinner /> : <Check className="h-4 w-4" />} Save name
+                  </button>
+                </div>
+                {nameMessage ? (
+                  <p
+                    className={cn(
+                      "mt-2 text-xs font-semibold",
+                      nameMessage.tone === "rose"
+                        ? "text-rose-600 dark:text-rose-400"
+                        : "text-teal-700 dark:text-teal-300"
+                    )}
+                  >
+                    {nameMessage.text}
+                  </p>
+                ) : null}
+              </form>
 
               <div className="mt-8 border-t border-slate-200 pt-6 dark:border-slate-800">
                 <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -168,8 +260,8 @@ const Profile = ({ userRole }) => {
                 </h3>
                 <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
                   {backendMode
-                    ? "This role comes from your PostgreSQL account. To test another role, sign out and use the seeded teacher or admin login."
-                    : "Choose how the navigation and tools are presented. In a real deployment this should be controlled by your backend."}
+                    ? "Your role is verified and enforced by the server."
+                    : "Choose how the navigation and tools are presented in local demo mode."}
                 </p>
                 <div className="mt-4 grid gap-3 sm:grid-cols-3">
                   {ROLES.map((role) => {
@@ -188,7 +280,9 @@ const Profile = ({ userRole }) => {
                             : "border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950 dark:hover:border-slate-700"
                         )}
                       >
-                        <span className="text-sm font-bold text-slate-900 dark:text-white">{role.label}</span>
+                        <span className="text-sm font-bold text-slate-900 dark:text-white">
+                          {role.label}
+                        </span>
                         <span className="mt-1 block text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                           {role.description}
                         </span>
@@ -241,7 +335,7 @@ const Profile = ({ userRole }) => {
                     <KeyRound className="h-4 w-4" /> Security
                   </h3>
                   <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                    Change the password stored in PostgreSQL. It is hashed with bcrypt.
+                    Update your account password.
                   </p>
                   <form className="mt-4 space-y-3" onSubmit={handlePasswordChange}>
                     <PasswordField
@@ -276,11 +370,7 @@ const Profile = ({ userRole }) => {
                         {passwordMessage.text}
                       </p>
                     ) : null}
-                    <button
-                      type="submit"
-                      disabled={passwordBusy}
-                      className="btn btn-primary w-full"
-                    >
+                    <button type="submit" disabled={passwordBusy} className="btn btn-primary w-full">
                       {passwordBusy ? <Spinner /> : <KeyRound className="h-4 w-4" />} Update password
                     </button>
                   </form>
@@ -294,9 +384,7 @@ const Profile = ({ userRole }) => {
                     <h3 className="text-sm font-bold uppercase tracking-wider">Demo mode</h3>
                   </div>
                   <p className="mt-2 text-sm leading-relaxed text-amber-900/80 dark:text-amber-200/80">
-                    The PostgreSQL API and Gemini key are not configured, so the app uses local demo data
-                    and heuristic reports. Set <code className="font-mono">VITE_API_URL</code> and start
-                    the API to connect the database.
+                    Running offline with local demo storage and heuristic reports.
                   </p>
                 </div>
               ) : (
@@ -307,14 +395,20 @@ const Profile = ({ userRole }) => {
                   <div className="mt-3 space-y-2 text-sm">
                     <p className="flex items-center justify-between">
                       <span className="text-slate-600 dark:text-slate-400">
-                        {authProvider === "backend" ? "PostgreSQL API" : "Firebase"}
+                        {authProvider === "backend" ? "Database & Auth" : "Firebase"}
                       </span>
-                      <StatusPill tone="teal">Live</StatusPill>
+                      <StatusPill tone="teal">Connected</StatusPill>
                     </p>
                     <p className="flex items-center justify-between">
-                      <span className="text-slate-600 dark:text-slate-400">Gemini</span>
-                      <StatusPill tone={aiEnabled ? "teal" : "amber"}>
-                        {aiEnabled ? "Configured" : "Demo fallback"}
+                      <span className="text-slate-600 dark:text-slate-400">Gemini AI</span>
+                      <StatusPill tone={aiStatus?.llmEnabled ? "teal" : "amber"}>
+                        {aiStatus?.llmEnabled ? "Active" : "Rule-based"}
+                      </StatusPill>
+                    </p>
+                    <p className="flex items-center justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">Voice Coach</span>
+                      <StatusPill tone={aiStatus?.voice?.tts === "sarvam" ? "teal" : "slate"}>
+                        {aiStatus?.voice?.tts === "sarvam" ? "Sarvam Voice" : "Browser Speech"}
                       </StatusPill>
                     </p>
                   </div>
@@ -335,7 +429,9 @@ const Profile = ({ userRole }) => {
               <span className="rounded-xl bg-teal-50 p-2.5 text-teal-700 transition group-hover:bg-teal-100 dark:bg-teal-500/10 dark:text-teal-300">
                 <link.icon className="h-5 w-5" />
               </span>
-              <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">{link.label}</span>
+              <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                {link.label}
+              </span>
             </button>
           ))}
         </div>

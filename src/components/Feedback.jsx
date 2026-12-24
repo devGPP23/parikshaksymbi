@@ -138,11 +138,13 @@ const Feedback = ({ userRole }) => {
       return;
     }
 
-    const average = Object.values(ratings).reduce((sum, value) => sum + value, 0) / 4;
+    const average = Math.round(
+      Object.values(ratings).reduce((sum, value) => sum + value, 0) / 4
+    );
     setSubmitting(true);
     try {
       await addReview(selectedTeacher.id, {
-        rating: average,
+        rating: Math.min(5, Math.max(1, average)),
         feedback: feedbackText.trim(),
         classGrade: classGrade || undefined,
         section: section || undefined,
@@ -157,7 +159,7 @@ const Feedback = ({ userRole }) => {
       setSection("");
     } catch (err) {
       console.error(err);
-      setFormError("Could not submit feedback. Please try again.");
+      setFormError(err?.message || "Could not submit feedback. Please try again.");
     } finally {
       setSubmitting(false);
     }

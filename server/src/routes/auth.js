@@ -13,21 +13,33 @@ import {
 
 const router = Router();
 
+// Public signup is strictly restricted to student and teacher roles.
+// Admin accounts are provisioned via ADMIN_EMAIL / ADMIN_PASSWORD env vars or DB.
 const registerSchema = z.object({
-  email: z.string().trim().email("Enter a valid email address."),
-  password: z.string().min(6, "Password must be at least 6 characters."),
-  name: z.string().trim().max(120).optional(),
-  role: z.enum(["student", "teacher", "admin"]).default("student"),
+  email: z.string().trim().email("Enter a valid email address.").max(254),
+  password: z
+    .string()
+    .min(6, "Password must be at least 6 characters.")
+    .max(128, "Password must be at most 128 characters."),
+  name: z.string().trim().min(2, "Enter your full name.").max(120).optional(),
+  role: z.enum(["student", "teacher"]).default("student"),
 });
 
 const loginSchema = z.object({
   email: z.string().trim().email("Enter a valid email address."),
-  password: z.string().min(1, "Enter your password."),
+  password: z.string().min(1, "Enter your password.").max(128),
 });
 
 const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, "Enter your current password."),
-  newPassword: z.string().min(6, "New password must be at least 6 characters."),
+  newPassword: z
+    .string()
+    .min(6, "New password must be at least 6 characters.")
+    .max(128, "New password must be at most 128 characters."),
+});
+
+const updateProfileSchema = z.object({
+  name: z.string().trim().min(2, "Name must be at least 2 characters.").max(120),
 });
 
 const firstIssue = (error) =>
@@ -108,6 +120,26 @@ router.get("/me", optionalAuth, (req, res) => {
   res.json({ user: req.user ? toClientUser(req.user) : null });
 });
 
+router.patch("/me", requireAuth, async (req, res, next) => {
+  try {
+    const parsed = updateProfileSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: firstIssue(parsed.error) });
+    }
+
+    const updated = await pool.query(
+      `UPDATE users
+       SET full_name = $1
+       WHERE id = $2
+       RETURNING id, email, full_name, role, created_at`,
+      [parsed.data.name, req.user.id]
+    );
+    return res.json({ user: toClientUser(updated.rows[0]) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 router.post("/change-password", requireAuth, async (req, res, next) => {
   try {
     const parsed = changePasswordSchema.safeParse(req.body);
@@ -117,10 +149,14 @@ router.post("/change-password", requireAuth, async (req, res, next) => {
 
     const { currentPassword, newPassword } = parsed.data;
     if (currentPassword === newPassword) {
-      return res.status(400).json({ error: "New password must be different from the current password." });
+      return res
+        .status(400)
+        .json({ error: "New password must be different from the current password." });
     }
 
-    const result = await pool.query("SELECT password_hash FROM users WHERE id = $1", [req.user.id]);
+    const result = await pool.query("SELECT password_hash FROM users WHERE id = $1", [
+      req.user.id,
+    ]);
     const user = result.rows[0];
     if (!user?.password_hash) {
       return res.status(400).json({ error: "This account does not use a password." });

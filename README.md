@@ -32,7 +32,36 @@ React + Vite frontend, optional Google Gemini AI, and a self-hosted **Node/Expre
 
 ---
 
-## Quick start (PostgreSQL + API + frontend)
+## Deploying to Production (Recommended: Neon + Render)
+
+Parikshak AI ships with a **single-container full-stack `Dockerfile`** that builds the React frontend and serves both the UI and the Express `/api` from the same origin (eliminating CORS and cross-site cookie issues).
+
+### 1. Create a free PostgreSQL + `pgvector` database
+- **Neon** (recommended free tier — `pgvector` enabled out of the box) or **Supabase**.
+- Copy your PostgreSQL connection string (`DATABASE_URL`).
+
+### 2. Deploy on Render (1-click Blueprint via `render.yaml`)
+1. Push this repo to GitHub.
+2. In Render, choose **New → Blueprint** and select this repository (`render.yaml` is detected automatically).
+3. Fill in the prompted environment variables:
+   - `DATABASE_URL` — your Neon/Supabase connection string
+   - `GEMINI_API_KEY` — server-side Google Gemini key (kept strictly off the browser)
+   - `SARVAM_API_KEY` — optional Sarvam AI key for Indian-English Voice Coach TTS/STT
+   - `ADMIN_EMAIL` & `ADMIN_PASSWORD` — your production admin account credentials
+   - `SEED_DEMO_DATA` — `true` for a portfolio/showcase with sample data, or `false` for clean production
+
+### Alternative: Self-hosted Docker Compose (VPS)
+```bash
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+### Alternative: Split Vercel (Frontend) + Render/Railway (API)
+- Deploy the root repo to Vercel (`vercel.json` handles SPA rewrites) with `VITE_API_URL=https://<your-api>/api`.
+- On the backend, set `CORS_ORIGIN=https://<your-app>.vercel.app`, `COOKIE_SECURE=true`, and `COOKIE_SAME_SITE=none`.
+
+---
+
+## Quick start (Local dev: PostgreSQL + API + frontend)
 
 1. Start Docker Desktop.
 2. Start the database and auth API:

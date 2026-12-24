@@ -1,5 +1,11 @@
 import { RUBRIC_DIMENSIONS } from "./rubric.js";
 
+const STOPWORDS = new Set(
+  "a an the and or but if then than that this these those is are was were be been being to of in on for with as at by from it its i you he she they we our your their not no do does did can could should would will just so very really about into over after before during while there here teacher student class lesson evidence".split(
+    " "
+  )
+);
+
 const normalize = (text) =>
   String(text || "")
     .toLowerCase()
@@ -7,16 +13,16 @@ const normalize = (text) =>
     .replace(/\s+/g, " ")
     .trim();
 
-const tokens = (text) =>
+const contentTokens = (text) =>
   new Set(
     normalize(text)
       .split(" ")
-      .filter((token) => token.length > 2)
+      .filter((token) => token.length > 2 && !STOPWORDS.has(token))
   );
 
 const overlap = (left, right) => {
-  const leftTokens = tokens(left);
-  const rightTokens = tokens(right);
+  const leftTokens = contentTokens(left);
+  const rightTokens = contentTokens(right);
   if (!leftTokens.size || !rightTokens.size) return 0;
   let hits = 0;
   leftTokens.forEach((token) => {
@@ -25,21 +31,22 @@ const overlap = (left, right) => {
   return hits / leftTokens.size;
 };
 
-const supportCheck = (explanation, quote, content, dimensionId) => {
+export const supportCheck = (explanation, content, dimensionId, relevance = 0) => {
   const dimension = RUBRIC_DIMENSIONS.find((item) => item.id === dimensionId);
-  const normalizedQuote = normalize(quote);
   const normalizedContent = normalize(content);
-  if (normalizedQuote && normalizedContent.includes(normalizedQuote)) return true;
+  if (!normalizedContent) return false;
 
   const semanticOverlap = overlap(explanation, content);
-  if (semanticOverlap >= 0.42) return true;
-
   const keywordHits = (dimension?.keywords || []).filter((keyword) =>
     normalizedContent.includes(normalize(keyword))
   ).length;
 
-  if (keywordHits >= 2 && semanticOverlap >= 0.1) return true;
-  if (keywordHits >= 1 && semanticOverlap >= 0.28) return true;
+  // Strong textual grounding between the claim's explanation and the cited chunk.
+  if (semanticOverlap >= 0.25) return true;
+  // Explicit rubric evidence signals present in the cited chunk.
+  if (keywordHits >= 2) return true;
+  // Combined rubric keyword + semantic or retrieval relevance.
+  if (keywordHits >= 1 && (semanticOverlap >= 0.08 || Number(relevance) >= 0.32)) return true;
   return false;
 };
 
@@ -48,6 +55,11 @@ export const verifyAssessment = ({ assessment, evidence, retryCount = 0 }) => {
   const usedEvidenceIds = new Set();
 
   const dimensions = (assessment.dimensions || []).map((dimension) => {
+    const isInsufficient =
+      Boolean(dimension.insufficient) ||
+      dimension.score === null ||
+      dimension.score === undefined;
+
     const citations = (dimension.evidence_ids || [])
       .map((id) => evidenceById.get(id))
       .filter(Boolean)
@@ -57,9 +69,9 @@ export const verifyAssessment = ({ assessment, evidence, retryCount = 0 }) => {
         const quote = String(item.content || "").slice(0, 260);
         const supported = supportCheck(
           dimension.explanation || "",
-          quote,
           item.content || "",
-          dimension.id
+          dimension.id,
+          item.relevance
         );
         return {
           chunkId: item.id,
@@ -74,13 +86,14 @@ export const verifyAssessment = ({ assessment, evidence, retryCount = 0 }) => {
       });
 
     const supportedCitations = citations.filter((citation) => citation.supported);
-    const numericScore =
-      dimension.insufficient || dimension.score === null || dimension.score === undefined
-        ? null
-        : Math.min(5, Math.max(1, Number(dimension.score) || 1));
+    const numericScore = isInsufficient
+      ? null
+      : Math.min(5, Math.max(1, Number(dimension.score) || 1));
+
     return {
       ...dimension,
       score: numericScore,
+      insufficient: isInsufficient,
       confidence: Math.min(1, Math.max(0, Number(dimension.confidence) || 0)),
       evidence: citations,
       supportedCitations: supportedCitations.length,

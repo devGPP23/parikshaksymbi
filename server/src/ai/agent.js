@@ -3,6 +3,7 @@ import { pool } from "../db.js";
 import { CHAT_MODEL, RUBRIC_VERSION, llmEnabled } from "./config.js";
 import { RUBRIC_DIMENSIONS } from "./rubric.js";
 import { hybridSearch, indexReportChunks, retrievalStats } from "./retrieval.js";
+import { embedDocuments } from "./embeddings.js";
 import { assessWithFallback } from "./llm.js";
 import { buildConfidence, verifyAssessment } from "./verifier.js";
 
@@ -80,26 +81,35 @@ const finishRun = async ({ runId, status, stats, error }) => {
 };
 
 const persistEvidence = async ({ runId, dimensions }) => {
+  const rows = [];
   for (const dimension of dimensions) {
     for (const citation of dimension.evidence || []) {
-      await pool.query(
-        `INSERT INTO ai_evidence (
-           run_id, dimension, chunk_id, quote, start_sec, end_sec, source_type, relevance, supported
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [
-          runId,
-          dimension.id,
-          citation.chunkId,
-          citation.quote,
-          citation.startSec ?? null,
-          citation.endSec ?? null,
-          citation.sourceType || null,
-          citation.relevance ?? null,
-          Boolean(citation.supported),
-        ]
-      );
+      rows.push([
+        runId,
+        dimension.id,
+        citation.chunkId,
+        citation.quote,
+        citation.startSec ?? null,
+        citation.endSec ?? null,
+        citation.sourceType || null,
+        citation.relevance ?? null,
+        Boolean(citation.supported),
+      ]);
     }
   }
+  if (!rows.length) return;
+  const values = [];
+  const placeholders = rows.map((row, index) => {
+    const base = index * 9;
+    values.push(...row);
+    return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9})`;
+  });
+  await pool.query(
+    `INSERT INTO ai_evidence (
+       run_id, dimension, chunk_id, quote, start_sec, end_sec, source_type, relevance, supported
+     ) VALUES ${placeholders.join(",")}`,
+    values
+  );
 };
 
 const expandQuery = (dimension) =>
@@ -152,17 +162,26 @@ const retrieveNode = async (state) => {
   const existingIds = new Set(existingEvidence.map((item) => item.id));
   const queryStats = [];
 
-  for (const dimension of targets) {
-    const query =
-      state.retryCount > 0
-        ? `${expandQuery(dimension)} evidence from classroom transcript`
-        : `${dimension.label}: ${dimension.queries.join(" ")}`;
-    const retrieved = await hybridSearch({
-      query,
-      reportId: state.reportId,
-      limit: 6,
-    });
+  const queries = targets.map((dimension) =>
+    state.retryCount > 0
+      ? `${expandQuery(dimension)} evidence from classroom transcript`
+      : `${dimension.label}: ${dimension.queries.join(" ")}`
+  );
 
+  // Batch all dimension query embeddings in a single API roundtrip, then search Neon in parallel.
+  const queryVectors = queries.length ? await embedDocuments(queries) : [];
+  const searchResults = await Promise.all(
+    targets.map((dimension, index) =>
+      hybridSearch({
+        query: queries[index],
+        queryVector: queryVectors[index],
+        reportId: state.reportId,
+        limit: 6,
+      }).then((retrieved) => ({ dimension, query: queries[index], retrieved }))
+    )
+  );
+
+  for (const { dimension, query, retrieved } of searchResults) {
     queryStats.push(retrievalStats(query, retrieved));
     for (const item of retrieved) {
       if (!existingIds.has(item.id)) {
@@ -286,7 +305,7 @@ const finalizeNode = async (state) => {
     rubricVersion: RUBRIC_VERSION,
     generatedAt: new Date().toISOString(),
     mode,
-    model: mode === "gemini" ? CHAT_MODEL : "rule-based-baseline",
+    model: state.assessment?.model || (mode === "gemini" ? CHAT_MODEL : "rule-based-baseline"),
     overallScore,
     confidence,
     summary:

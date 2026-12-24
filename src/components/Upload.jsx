@@ -25,14 +25,16 @@ import Navbar, { AppFooter } from "./layout/Navbar";
 import { useFirebase } from "../context/Firebase";
 import { addReport, findOrCreateTeacher, subscribeTeachers } from "../services/db";
 import {
-  aiEnabled,
   evaluateLecture,
+  fetchAiStatus,
   generateAudioReport,
   transcribeAudio,
 } from "../services/ai";
 import { formatBytes, formatDate, safeText } from "../lib/format";
 import { coachApi, isBackendEnabled } from "../lib/api";
+import { prepareAudioForUpload } from "../lib/audioExtract";
 import { getSampleReportPath } from "../lib/sample";
+import { clearTrackingOverlay, drawTrackingOverlay } from "../lib/visionOverlay";
 import {
   MetricCard,
   PageHeader,
@@ -88,11 +90,16 @@ const Upload = ({ userRole }) => {
   const [groundedCoach, setGroundedCoach] = useState(null);
   const [savedReportLink, setSavedReportLink] = useState(null);
   const [sampleBusy, setSampleBusy] = useState(false);
+  const [serverAi, setServerAi] = useState(false);
 
   const fileInputRef = useRef(null);
   const pdfInputRef = useRef(null);
   const videoRef = useRef(null);
+  const trackingCanvasRef = useRef(null);
   const modelsRef = useRef(null);
+  const videoObjectUrlRef = useRef("");
+  const preparedAudioRef = useRef(null);
+  const audioSignalRef = useRef({});
   const analysisTokenRef = useRef(0);
 
   const isVideo = Boolean(file && file.type.startsWith("video"));
@@ -106,6 +113,16 @@ const Upload = ({ userRole }) => {
     return () => unsubscribe();
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    fetchAiStatus().then((status) => {
+      if (active) setServerAi(Boolean(status?.llmEnabled));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   useEffect(
     () => () => {
       if (audioUrl) URL.revokeObjectURL(audioUrl);
@@ -113,27 +130,102 @@ const Upload = ({ userRole }) => {
     [audioUrl]
   );
 
+  useEffect(
+    () => () => {
+      if (videoObjectUrlRef.current) {
+        URL.revokeObjectURL(videoObjectUrlRef.current);
+        videoObjectUrlRef.current = "";
+      }
+      modelsRef.current
+        ?.then(({ faceLandmarker, poseLandmarker }) => {
+          faceLandmarker?.close?.();
+          poseLandmarker?.close?.();
+        })
+        .catch(() => {});
+    },
+    []
+  );
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !isVideo) return undefined;
+    let frame = null;
+    let lastTime = -1;
+    let cancelled = false;
+
+    const draw = async () => {
+      if (cancelled) return;
+      const models = modelsRef.current;
+      if (models && video.readyState >= 2 && !video.paused && video.currentTime !== lastTime) {
+        lastTime = video.currentTime;
+        try {
+          const { faceLandmarker, poseLandmarker } = await models;
+          const face = faceLandmarker.detectForVideo(video, performance.now());
+          const pose = poseLandmarker.detectForVideo(video, performance.now());
+          drawTrackingOverlay(trackingCanvasRef.current, video, {
+            faceLandmarks: face.faceLandmarks?.[0],
+            poseLandmarks: pose.landmarks?.[0],
+            fit: "contain",
+          });
+        } catch {
+          /* keep the last overlay frame */
+        }
+      }
+      frame = requestAnimationFrame(draw);
+    };
+
+    const handlePlay = () => {
+      if (!frame) frame = requestAnimationFrame(draw);
+    };
+    const handlePause = () => {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = null;
+      }
+    };
+
+    video.addEventListener("play", handlePlay);
+    video.addEventListener("pause", handlePause);
+    return () => {
+      cancelled = true;
+      video.removeEventListener("play", handlePlay);
+      video.removeEventListener("pause", handlePause);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [isVideo, videoMetrics]);
+
   const getModels = async () => {
     if (modelsRef.current) return modelsRef.current;
     modelsRef.current = (async () => {
       const vision = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
-      const faceLandmarker = await FaceLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath: FACE_MODEL_URL,
-          delegate: "GPU",
-        },
-        outputFaceBlendshapes: true,
-        runningMode: "VIDEO",
-        numFaces: 1,
-      });
-      const poseLandmarker = await PoseLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath: POSE_MODEL_URL,
-          delegate: "GPU",
-        },
-        runningMode: "VIDEO",
-        numPoses: 1,
-      });
+      const createFace = async (delegate) =>
+        FaceLandmarker.createFromOptions(vision, {
+          baseOptions: { modelAssetPath: FACE_MODEL_URL, delegate },
+          outputFaceBlendshapes: true,
+          runningMode: "VIDEO",
+          numFaces: 1,
+        });
+      const createPose = async (delegate) =>
+        PoseLandmarker.createFromOptions(vision, {
+          baseOptions: { modelAssetPath: POSE_MODEL_URL, delegate },
+          runningMode: "VIDEO",
+          numPoses: 1,
+        });
+
+      let faceLandmarker;
+      try {
+        faceLandmarker = await createFace("GPU");
+      } catch {
+        faceLandmarker = await createFace("CPU");
+      }
+
+      let poseLandmarker;
+      try {
+        poseLandmarker = await createPose("GPU");
+      } catch {
+        poseLandmarker = await createPose("CPU");
+      }
+
       return { faceLandmarker, poseLandmarker };
     })().catch((error) => {
       modelsRef.current = null;
@@ -154,7 +246,11 @@ const Upload = ({ userRole }) => {
       if (token !== analysisTokenRef.current) return;
 
       const video = videoRef.current;
+      if (videoObjectUrlRef.current) {
+        URL.revokeObjectURL(videoObjectUrlRef.current);
+      }
       const url = URL.createObjectURL(videoFile);
+      videoObjectUrlRef.current = url;
       video.src = url;
       video.load();
 
@@ -217,6 +313,11 @@ const Upload = ({ userRole }) => {
         const timestamp = time * 1000;
         const faceResult = faceLandmarker.detectForVideo(video, timestamp);
         const poseResult = poseLandmarker.detectForVideo(video, timestamp);
+        drawTrackingOverlay(trackingCanvasRef.current, video, {
+          faceLandmarks: faceResult.faceLandmarks?.[0],
+          poseLandmarks: poseResult.landmarks?.[0],
+          fit: "contain",
+        });
 
         let isWriting = false;
         let isPointing = false;
@@ -339,6 +440,7 @@ const Upload = ({ userRole }) => {
 
   const resetAnalysis = () => {
     analysisTokenRef.current += 1;
+    clearTrackingOverlay(trackingCanvasRef.current);
     setVideoMetrics(null);
     setVideoProgress(0);
     setVideoStatus("");
@@ -378,13 +480,24 @@ const Upload = ({ userRole }) => {
     };
 
     setTranscribing(true);
-    transcribeAudio(selected, { subject })
+    preparedAudioRef.current = null;
+    audioSignalRef.current = {};
+
+    prepareAudioForUpload(selected)
+      .then(({ audioFile, metrics }) => {
+        if (token !== analysisTokenRef.current) return null;
+        preparedAudioRef.current = audioFile || selected;
+        audioSignalRef.current = metrics || {};
+        if (metrics?.duration) setMediaDuration(metrics.duration);
+        return transcribeAudio(audioFile || selected, { subject });
+      })
       .then((result) => {
-        if (token !== analysisTokenRef.current) return;
+        if (!result || token !== analysisTokenRef.current) return;
         setTranscript(result.text || "");
         if (result.error) setNotice({ tone: "amber", message: result.error });
       })
       .catch((error) => {
+        if (token !== analysisTokenRef.current) return;
         setNotice({ tone: "rose", message: `Transcription failed: ${error.message}` });
       })
       .finally(() => {
@@ -415,11 +528,18 @@ const Upload = ({ userRole }) => {
 
   const clearFile = () => {
     analysisTokenRef.current += 1;
+    if (videoObjectUrlRef.current) {
+      URL.revokeObjectURL(videoObjectUrlRef.current);
+      videoObjectUrlRef.current = "";
+    }
+    preparedAudioRef.current = null;
+    audioSignalRef.current = {};
     setFile(null);
     setAudioUrl("");
     setTranscript("");
     resetAnalysis();
     setMediaDuration(0);
+    clearTrackingOverlay(trackingCanvasRef.current);
     if (videoRef.current) {
       videoRef.current.removeAttribute("src");
       videoRef.current.load();
@@ -444,8 +564,12 @@ const Upload = ({ userRole }) => {
 
     try {
       const duration = videoMetrics?.raw_duration || mediaDuration || 0;
-      setEvalStatus(aiEnabled ? "Asking Gemini for the pedagogical report…" : "Building demo report…");
+      const aiActive = serverAi && (!isBackendEnabled || isUserLoggedIn);
+      setEvalStatus(
+        aiActive ? "Asking Gemini for the pedagogical report…" : "Building local report…"
+      );
 
+      const audioSource = preparedAudioRef.current || file;
       const [report, audioAnalysis] = await Promise.all([
         evaluateLecture({
           transcript,
@@ -455,11 +579,11 @@ const Upload = ({ userRole }) => {
           subject,
           teacherName,
         }),
-        file && file.size <= 18 * 1024 * 1024
+        audioSource
           ? generateAudioReport({
-              file,
+              file: audioSource,
               duration,
-              signalMetrics: {},
+              signalMetrics: audioSignalRef.current || {},
               transcript,
               timeline: null,
             })
@@ -469,12 +593,14 @@ const Upload = ({ userRole }) => {
       setCombinedReport(report);
       setAudioReport(audioAnalysis);
 
+      const sessionType = isVideo ? "video" : isAudio ? "audio" : "transcript";
+
       if (teacherName.trim()) {
         if (authProvider === "backend" && !isUserLoggedIn) {
           setEvalStatus("Evaluation complete. Sign in to save.");
           setNotice({
             tone: "amber",
-            message: "Evaluation complete. Sign in to save this report to the PostgreSQL database.",
+            message: "Evaluation complete. Sign in to save this report and unlock Gemini coaching.",
           });
         } else {
           try {
@@ -482,9 +608,9 @@ const Upload = ({ userRole }) => {
             const teacher = await findOrCreateTeacher(teacherName, subject || report.subject);
             const reportId = await addReport(teacher.id, {
               ...report,
-              type: "video",
+              type: sessionType,
               audio_analysis: audioAnalysis || {},
-              analyzedBy: currentUser?.displayName || "Student/User",
+              analyzedBy: currentUser?.displayName || "Instructor",
               userRole,
               transcript: transcript.slice(0, 200000),
               transcript_excerpt: transcript.slice(0, 1200),
@@ -583,8 +709,9 @@ const Upload = ({ userRole }) => {
           description="Add a recording and an optional syllabus reference. Parikshak AI analyses video behaviour, audio delivery and content, then saves the report to the instructor."
           actions={
             <div className="flex flex-wrap items-center gap-2">
-              <StatusPill tone={aiEnabled ? "teal" : "amber"}>
-                <Sparkles className="h-3.5 w-3.5" /> {aiEnabled ? "Gemini connected" : "Demo report mode"}
+              <StatusPill tone={serverAi ? "teal" : "amber"}>
+                <Sparkles className="h-3.5 w-3.5" />{" "}
+                {serverAi ? "Gemini AI ready" : "Local fallback mode"}
               </StatusPill>
               <StatusPill tone="slate">
                 <GraduationCap className="h-3.5 w-3.5" /> {userRole}
@@ -600,6 +727,22 @@ const Upload = ({ userRole }) => {
             </div>
           }
         />
+
+        {isBackendEnabled && !isUserLoggedIn ? (
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+            <p>
+              Sign in to unlock server-side Gemini transcription, AI evaluation, grounded coaching,
+              and saved report history.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate("/login")}
+              className="btn btn-primary h-9 px-4 py-0 text-xs"
+            >
+              Sign in
+            </button>
+          </div>
+        ) : null}
 
         {notice ? (
           <div
@@ -836,18 +979,26 @@ const Upload = ({ userRole }) => {
 
           <div className="mt-6 flex flex-col gap-3 border-t border-slate-200 pt-5 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800">
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              {aiEnabled
-                ? "Gemini will use the transcript, video metrics and reference material."
-                : "Demo mode builds a realistic report locally. Add a Gemini key for real AI analysis."}
+              {serverAi && (!isBackendEnabled || isUserLoggedIn)
+                ? "Server-side Gemini will analyse the transcript, video metrics, audio and syllabus."
+                : isBackendEnabled && !isUserLoggedIn
+                  ? "Sign in to run real Gemini analysis and save to an instructor profile."
+                  : "Local mode builds a structured heuristic report offline."}
             </p>
             <button
               type="button"
               onClick={evaluate}
-              disabled={isEvaluating || transcribing || (!file && !transcript.trim())}
+              disabled={
+                isEvaluating || transcribing || isAnalyzingVideo || (!file && !transcript.trim())
+              }
               className="btn btn-primary px-6"
             >
-              {isEvaluating ? <Spinner /> : <Sparkles className="h-4 w-4" />}
-              {isEvaluating ? "Generating report…" : "Evaluate recording"}
+              {isEvaluating || isAnalyzingVideo ? <Spinner /> : <Sparkles className="h-4 w-4" />}
+              {isAnalyzingVideo
+                ? `Analysing video (${videoProgress}%)…`
+                : isEvaluating
+                  ? "Generating report…"
+                  : "Evaluate recording"}
             </button>
           </div>
         </div>
@@ -881,6 +1032,18 @@ const Upload = ({ userRole }) => {
                 playsInline
                 className={cn("max-h-[420px] w-full bg-black object-contain", isVideo ? "block" : "hidden")}
               />
+              {isVideo ? (
+                <canvas
+                  ref={trackingCanvasRef}
+                  className="pointer-events-none absolute inset-0 h-full w-full"
+                  aria-hidden="true"
+                />
+              ) : null}
+              {isVideo && (isAnalyzingVideo || videoMetrics) ? (
+                <div className="absolute right-3 top-3 rounded-full border border-teal-400/30 bg-slate-950/80 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-teal-300 backdrop-blur">
+                  Vector tracking
+                </div>
+              ) : null}
               {isAudio ? (
                 <div className="flex items-center justify-center bg-slate-900 p-8">
                   <audio src={audioUrl} controls className="w-full max-w-md" />

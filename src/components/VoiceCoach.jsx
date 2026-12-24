@@ -7,8 +7,9 @@ import {
   Square,
   Volume2,
 } from "lucide-react";
-import { aiEnabled, requestGeminiJson } from "../services/ai";
+import { useFirebase } from "../context/Firebase";
 import { coachApi, isBackendEnabled } from "../lib/api";
+import { fetchAiStatus } from "../services/ai";
 import { ScoreRing, StatusPill, cn } from "./ui/Primitives";
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -42,15 +43,29 @@ const localFeedback = (text, focusLabel) => {
     "explain",
     "write",
   ].filter((word) => lower.includes(word)).length;
-  const timingHits = ["after", "before", "first", "then", "next", "minute", "second", "start", "end"].filter(
-    (word) => lower.includes(word)
-  ).length;
+  const timingHits = [
+    "after",
+    "before",
+    "first",
+    "then",
+    "next",
+    "minute",
+    "second",
+    "start",
+    "end",
+  ].filter((word) => lower.includes(word)).length;
   const studentHits = ["student", "class", "learner", "child", "pair", "group"].filter((word) =>
     lower.includes(word)
   ).length;
-  const evidenceHits = ["because", "when", "notice", "saw", "evidence", "timeline", "moment"].filter(
-    (word) => lower.includes(word)
-  ).length;
+  const evidenceHits = [
+    "because",
+    "when",
+    "notice",
+    "saw",
+    "evidence",
+    "timeline",
+    "moment",
+  ].filter((word) => lower.includes(word)).length;
   const vague = ["more", "better", "improve", "try"].filter((word) => lower.includes(word)).length;
 
   const score = Math.round(
@@ -69,11 +84,21 @@ const localFeedback = (text, focusLabel) => {
 
   const notes = [];
   if (words.length < 18) {
-    notes.push(`Name the exact move for ${focusLabel.toLowerCase()} and what students will do in response.`);
+    notes.push(
+      `Name the exact move for ${focusLabel.toLowerCase()} and what students will do in response.`
+    );
   }
-  if (!timingHits) notes.push("Add a timing cue: first, next, after two seconds, or during the last five minutes.");
-  if (!studentHits) notes.push("Make the student action visible: who answers, who discusses, or who tries the next step.");
-  if (!actionHits) notes.push("Use an observable verb: ask, wait, show, model, check, or invite.");
+  if (!timingHits) {
+    notes.push("Add a timing cue: first, next, after two seconds, or during the last five minutes.");
+  }
+  if (!studentHits) {
+    notes.push(
+      "Make the student action visible: who answers, who discusses, or who tries the next step."
+    );
+  }
+  if (!actionHits) {
+    notes.push("Use an observable verb: ask, wait, show, model, check, or invite.");
+  }
   if (!notes.length) {
     notes.push("Strong reflection. This is specific, timed, and visible to an observer.");
   }
@@ -81,34 +106,13 @@ const localFeedback = (text, focusLabel) => {
   return { score, notes, mode: "local" };
 };
 
-const askAi = async (prompt, response, focusLabel, { server = false, client = false } = {}) => {
-  if (isBackendEnabled && server) {
-    try {
-      const result = await coachApi.voiceFeedback({
-        focus: focusLabel,
-        prompt,
-        response,
-      });
-      if (Number.isFinite(Number(result?.score)) && Array.isArray(result?.notes)) {
-        return {
-          score: Math.round(clamp(Number(result.score), 0, 100)),
-          notes: result.notes.slice(0, 3).map(String),
-          mode: "gemini",
-        };
-      }
-    } catch {
-      return null;
-    }
-  }
-  if (!client) return null;
+const askServerAi = async (prompt, response, focusLabel) => {
   try {
-    const result = await requestGeminiJson(
-      `You are a concise classroom voice coach. The teacher is practising this focus: "${focusLabel}".
-Coach prompt: "${prompt}"
-Teacher response: "${response}"
-Return strict JSON: {"score": number 0-100, "notes": ["two short, specific coaching notes"]}`,
-      { temperature: 0.3 }
-    );
+    const result = await coachApi.voiceFeedback({
+      focus: focusLabel,
+      prompt,
+      response,
+    });
     if (Number.isFinite(Number(result?.score)) && Array.isArray(result?.notes)) {
       return {
         score: Math.round(clamp(Number(result.score), 0, 100)),
@@ -123,6 +127,7 @@ Return strict JSON: {"score": number 0-100, "notes": ["two short, specific coach
 };
 
 const VoiceCoach = ({ report }) => {
+  const { isUserLoggedIn } = useFirebase();
   const coaching = report.aiCoach?.coaching || [];
   const topAction =
     coaching[0] ||
@@ -153,7 +158,7 @@ const VoiceCoach = ({ report }) => {
   const [thinking, setThinking] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [error, setError] = useState("");
-  const [serverAi, setServerAi] = useState(null);
+  const [serverAi, setServerAi] = useState(false);
   const [serverTts, setServerTts] = useState(false);
   const [serverStt, setServerStt] = useState(false);
   const recognitionRef = useRef(null);
@@ -162,39 +167,30 @@ const VoiceCoach = ({ report }) => {
   const chunksRef = useRef([]);
   const recordTimerRef = useRef(null);
   const audioRef = useRef(null);
-  const transcriptRef = useRef("");
   const currentPrompt = prompts[promptIndex % prompts.length];
-  const aiReady = Boolean(serverAi) || aiEnabled;
+
+  const canUseSarvamTts = isBackendEnabled && isUserLoggedIn && serverTts;
+  const canUseSarvamStt = isBackendEnabled && isUserLoggedIn && serverStt;
+  const canUseGemini = isBackendEnabled && isUserLoggedIn && serverAi;
+
   const speechRecognitionSupported =
-    serverStt ||
+    canUseSarvamStt ||
     (typeof window !== "undefined" &&
       Boolean(window.SpeechRecognition || window.webkitSpeechRecognition));
 
   useEffect(() => {
     if (!isBackendEnabled) return undefined;
     let active = true;
-    coachApi
-      .status()
-      .then((status) => {
-        if (!active) return;
-        setServerAi(Boolean(status?.llmEnabled));
-        setServerTts(status?.voice?.tts === "sarvam");
-        setServerStt(status?.voice?.stt === "sarvam");
-      })
-      .catch(() => {
-        if (!active) return;
-        setServerAi(false);
-        setServerTts(false);
-        setServerStt(false);
-      });
+    fetchAiStatus().then((status) => {
+      if (!active) return;
+      setServerAi(Boolean(status?.llmEnabled));
+      setServerTts(status?.voice?.tts === "sarvam");
+      setServerStt(status?.voice?.stt === "sarvam");
+    });
     return () => {
       active = false;
     };
   }, []);
-
-  useEffect(() => {
-    transcriptRef.current = transcript;
-  }, [transcript]);
 
   useEffect(
     () => () => {
@@ -203,7 +199,9 @@ const VoiceCoach = ({ report }) => {
       }
       audioRef.current?.pause?.();
       recognitionRef.current?.stop?.();
-      mediaRecorderRef.current?.stop?.();
+      if (mediaRecorderRef.current?.state === "recording") {
+        mediaRecorderRef.current.stop();
+      }
       clearTimeout(recordTimerRef.current);
       streamRef.current?.getTracks?.().forEach((track) => track.stop());
     },
@@ -231,7 +229,7 @@ const VoiceCoach = ({ report }) => {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
-    if (!serverTts) {
+    if (!canUseSarvamTts) {
       speakInBrowser(text);
       return;
     }
@@ -271,20 +269,19 @@ const VoiceCoach = ({ report }) => {
       }
       setThinking(true);
       setError("");
-      const aiResult = await askAi(currentPrompt, text, focusLabel, {
-        server: Boolean(serverAi),
-        client: aiEnabled,
-      });
+      const aiResult = canUseGemini ? await askServerAi(currentPrompt, text, focusLabel) : null;
       setFeedback(aiResult || localFeedback(text, focusLabel));
       setThinking(false);
     },
-    [currentPrompt, focusLabel, serverAi]
+    [canUseGemini, currentPrompt, focusLabel]
   );
 
   const startBrowserRecognition = () => {
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!Recognition) {
-      setError("Voice input is not available in this browser. Chrome or Edge works best; you can type below.");
+      setError(
+        "Voice input is not available in this browser. Chrome or Edge works best; you can type below."
+      );
       return;
     }
     recognitionRef.current?.stop?.();
@@ -397,7 +394,7 @@ const VoiceCoach = ({ report }) => {
     setInterim("");
     setFeedback(null);
     setError("");
-    if (serverStt) {
+    if (canUseSarvamStt) {
       startSarvamRecording();
       return;
     }
@@ -431,16 +428,18 @@ const VoiceCoach = ({ report }) => {
               <Headphones className="h-5 w-5 text-teal-600 dark:text-teal-300" /> Voice coach
             </h2>
             <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-              Rehearse your next move out loud. The coach speaks a prompt, listens to your answer, and
-              checks whether it is specific, timed, and observable.
+              Rehearse your next move out loud. The coach speaks a prompt, listens to your answer,
+              and checks whether it is specific, timed, and observable.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <StatusPill tone="teal">
-              <Mic className="h-3.5 w-3.5" /> {serverTts ? "Sarvam voice + STT" : "Browser speech"}
+            <StatusPill tone={canUseSarvamTts ? "teal" : "slate"}>
+              <Mic className="h-3.5 w-3.5" />{" "}
+              {canUseSarvamTts ? "Sarvam voice + STT" : "Browser speech"}
             </StatusPill>
-            <StatusPill tone={aiReady ? "teal" : "amber"}>
-              <Sparkles className="h-3.5 w-3.5" /> {aiReady ? "Gemini feedback" : "Local feedback"}
+            <StatusPill tone={canUseGemini ? "teal" : "amber"}>
+              <Sparkles className="h-3.5 w-3.5" />{" "}
+              {canUseGemini ? "Gemini feedback" : "Local feedback"}
             </StatusPill>
           </div>
         </div>
@@ -457,7 +456,9 @@ const VoiceCoach = ({ report }) => {
                 Prompt {(promptIndex % prompts.length) + 1} of {prompts.length}
               </span>
             </div>
-            <p className="mt-2 text-sm leading-relaxed text-slate-700 dark:text-slate-200">{currentPrompt}</p>
+            <p className="mt-2 text-sm leading-relaxed text-slate-700 dark:text-slate-200">
+              {currentPrompt}
+            </p>
             <div className="mt-4 flex flex-wrap gap-2">
               <button type="button" onClick={() => speak(currentPrompt)} className="btn btn-primary py-2">
                 <Volume2 className="h-4 w-4" /> Hear prompt
@@ -500,11 +501,13 @@ const VoiceCoach = ({ report }) => {
             ) : null}
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {serverStt
+                {canUseSarvamStt
                   ? "Sarvam STT records up to 30 seconds. You can also type."
-                  : speechRecognitionSupported
-                    ? "Browser microphone input. You can also type."
-                    : "Voice input is unavailable here. Type your reflection instead."}
+                  : !isUserLoggedIn && (serverTts || serverAi)
+                    ? "Sign in to unlock Sarvam voice and Gemini coaching."
+                    : speechRecognitionSupported
+                      ? "Browser microphone input. You can also type."
+                      : "Voice input is unavailable here. Type your reflection instead."}
               </p>
               <div className="flex flex-wrap gap-2">
                 {listening ? (
@@ -563,7 +566,7 @@ const VoiceCoach = ({ report }) => {
               <p className="mt-3 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                 {feedback.mode === "gemini"
                   ? "Gemini coaching feedback."
-                  : "Local coaching rubric. Add a Gemini key for richer feedback."}
+                  : "Local coaching rubric."}
               </p>
             </>
           ) : (

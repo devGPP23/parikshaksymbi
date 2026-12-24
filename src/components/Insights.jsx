@@ -91,7 +91,7 @@ const Insights = ({ userRole }) => {
       },
       (err) => {
         console.error("Teacher subscription failed:", err);
-        setError("Could not load instructors. Check your Firebase configuration.");
+        setError("Could not load instructors. Check your connection and try again.");
         setLoading(false);
       }
     );
@@ -212,7 +212,10 @@ const Insights = ({ userRole }) => {
   };
 
   const canDeleteReview = (review) =>
-    userRole === "admin" || (review.userEmail && review.userEmail === currentUser?.email);
+    isUserLoggedIn &&
+    (userRole === "admin" ||
+      (review.userId && review.userId === currentUser?.uid) ||
+      (review.userEmail && review.userEmail === currentUser?.email));
 
   const handleDeleteReview = async (review) => {
     if (!canDeleteReview(review)) return;

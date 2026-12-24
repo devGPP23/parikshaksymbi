@@ -368,8 +368,8 @@ const Home = ({ userRole }) => {
                 Better teaching starts with better feedback.
               </h2>
               <p className="mx-auto mt-3 max-w-xl text-sm leading-relaxed text-slate-300">
-                Run your first evaluation in demo mode, then connect your own Firebase and Gemini keys when
-                you are ready to go live.
+                Upload a lecture recording for an evidence-grounded coaching report, or rehearse
+                privately in the live webcam studio.
               </p>
               <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
                 <button
@@ -379,7 +379,13 @@ const Home = ({ userRole }) => {
                 >
                   <BookOpenCheck className="h-4 w-4" /> Upload a lecture
                 </button>
-
+                <button
+                  type="button"
+                  onClick={() => navigate("/live")}
+                  className="btn border border-white/20 bg-white/10 text-white hover:bg-white/20"
+                >
+                  <Zap className="h-4 w-4" /> Open live studio
+                </button>
               </div>
             </div>
           </div>

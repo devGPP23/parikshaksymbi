@@ -32,7 +32,7 @@ export const apiFetch = async (path, { method = "GET", body, headers = {} } = {}
     });
   } catch {
     throw new ApiError(
-      "Cannot reach the API. Start it with: docker compose up -d --build",
+      "Unable to reach the Parikshak server. Please check your connection and try again.",
       0
     );
   }
@@ -48,7 +48,10 @@ export const apiFetch = async (path, { method = "GET", body, headers = {} } = {}
   }
 
   if (!response.ok) {
-    throw new ApiError(data?.error || `Request failed with status ${response.status}.`, response.status);
+    throw new ApiError(
+      data?.error || `Request failed with status ${response.status}.`,
+      response.status
+    );
   }
 
   return data;
@@ -59,6 +62,7 @@ export const backendApi = {
   login: (email, password) => apiFetch("/auth/login", { method: "POST", body: { email, password } }),
   register: (payload) => apiFetch("/auth/register", { method: "POST", body: payload }),
   logout: () => apiFetch("/auth/logout", { method: "POST" }),
+  updateProfile: (payload) => apiFetch("/auth/me", { method: "PATCH", body: payload }),
   changePassword: (currentPassword, newPassword) =>
     apiFetch("/auth/change-password", {
       method: "POST",
@@ -71,6 +75,33 @@ export const coachApi = {
   run: (reportId) => apiFetch("/ai/coach", { method: "POST", body: { reportId } }),
   trace: (runId) => apiFetch(`/ai/runs/${runId}`),
   workspace: (reportId) => apiFetch(`/ai/workspace/${reportId}`),
+  transcribeMedia: (file, subject = "") => {
+    const formData = new FormData();
+    formData.append("file", file);
+    if (subject) formData.append("subject", subject);
+    return apiFetch("/ai/transcribe", { method: "POST", body: formData });
+  },
+  evaluateLecture: ({ transcript, reference, pdfFile, videoMetrics, subject, teacherName }) => {
+    const formData = new FormData();
+    formData.append("transcript", transcript || "");
+    if (reference) formData.append("reference", reference);
+    if (subject) formData.append("subject", subject);
+    if (teacherName) formData.append("teacherName", teacherName);
+    if (videoMetrics) formData.append("videoMetrics", JSON.stringify(videoMetrics));
+    if (pdfFile) formData.append("pdf", pdfFile);
+    return apiFetch("/ai/evaluate", { method: "POST", body: formData });
+  },
+  audioReport: ({ file, duration, signalMetrics, transcript, timeline }) => {
+    const formData = new FormData();
+    if (file) formData.append("file", file);
+    if (duration) formData.append("duration", String(duration));
+    if (signalMetrics) formData.append("signalMetrics", JSON.stringify(signalMetrics));
+    if (transcript) formData.append("transcript", transcript);
+    if (timeline) formData.append("timeline", JSON.stringify(timeline));
+    return apiFetch("/ai/audio-report", { method: "POST", body: formData });
+  },
+  quickTip: (payload) => apiFetch("/ai/quick-tip", { method: "POST", body: payload }),
+  feynman: (payload) => apiFetch("/ai/feynman", { method: "POST", body: payload }),
   voiceFeedback: (payload) => apiFetch("/ai/voice-feedback", { method: "POST", body: payload }),
   speak: (payload) => apiFetch("/ai/voice/speak", { method: "POST", body: payload }),
   transcribe: (payload) => apiFetch("/ai/voice/transcribe", { method: "POST", body: payload }),
