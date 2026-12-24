@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { FilesetResolver, FaceLandmarker, PoseLandmarker } from "@mediapipe/tasks-vision";
 import { FACE_MODEL_URL, MEDIAPIPE_WASM_URL, POSE_MODEL_URL } from "../lib/mediapipe";
-import Navbar, { AppFooter } from "./layout/Navbar";
+import { AppFooter } from "./layout/Navbar";
 import AudioSignalPanel from "./AudioSignalPanel";
 import { useFirebase } from "../context/Firebase";
 import { addReport, findOrCreateTeacher, subscribeTeachers } from "../services/db";
@@ -731,7 +731,6 @@ const Upload = ({ userRole }) => {
 
   return (
     <div className="page page-glow">
-      <Navbar userRole={userRole} />
       <main className="container-page pb-16">
         <PageHeader
           eyebrow="Unified Multimodal Analyser"

@@ -82,7 +82,43 @@
   }
 
   .glass-cta {
-    @apply inline-flex items-center gap-3 rounded-full border border-white/22 bg-white/[0.11] py-2 pl-6 pr-2 text-sm font-medium text-white shadow-[0_10px_35px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-xl transition-all duration-300 hover:border-white/35 hover:bg-white/[0.18] hover:shadow-[0_14px_40px_rgba(245,158,11,0.22)];
+    @apply relative inline-flex items-center gap-3 overflow-hidden rounded-full border border-white/22 bg-white/[0.11] py-2 pl-6 pr-2 text-sm font-medium text-white shadow-[0_10px_35px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-xl transition-all duration-300 hover:border-white/38 hover:bg-white/[0.18] hover:shadow-[0_14px_45px_rgba(245,158,11,0.28)];
+  }
+
+  .glass-cta::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      110deg,
+      transparent 20%,
+      rgba(255, 255, 255, 0.24) 50%,
+      transparent 80%
+    );
+    transform: translateX(-120%);
+    transition: transform 0.75s cubic-bezier(0.16, 1, 0.3, 1);
+    pointer-events: none;
+  }
+
+  .glass-cta:hover::before {
+    transform: translateX(120%);
+  }
+
+  .border-beam {
+    padding: 1.5px;
+    background: conic-gradient(
+      from var(--beam-angle, 0deg),
+      transparent 0deg,
+      transparent 285deg,
+      rgba(251, 191, 36, 0.85) 320deg,
+      rgba(45, 212, 191, 0.9) 348deg,
+      transparent 360deg
+    );
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    animation: beam-rotate 6.5s linear infinite;
   }
 
   .eyebrow {
@@ -226,6 +262,18 @@
 @keyframes blink {
   to {
     visibility: hidden;
+  }
+}
+
+@property --beam-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes beam-rotate {
+  to {
+    --beam-angle: 360deg;
   }
 }
 

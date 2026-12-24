@@ -1,8 +1,10 @@
 import { Link } from "react-router-dom";
+import { motion } from "motion/react";
 import { ArrowLeft, CheckCircle2, Eye, EyeOff, ShieldCheck, Sparkles } from "lucide-react";
 import Logo from "../../pictures/Logo2.png";
 import HeroDusk from "../../pictures/hero-dusk.jpg";
 import { ThemeToggle, cn } from "../ui/Primitives";
+import { AWWWARDS_EASE, TwilightMotesCanvas } from "../ui/MotionPrimitives";
 import { useState } from "react";
 
 export const AuthShell = ({ title, subtitle, children, footer, sideTitle, sideCopy, points }) => (
@@ -14,6 +16,7 @@ export const AuthShell = ({ title, subtitle, children, footer, sideTitle, sideCo
           alt=""
           className="pointer-events-none absolute inset-0 h-full w-full object-cover object-left opacity-65"
         />
+        <TwilightMotesCanvas count={24} />
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#07090f]/75 via-[#07090f]/45 to-[#07090f]/90" />
         <div className="relative">
           <Link to="/" className="inline-flex items-center gap-3">
@@ -86,7 +89,12 @@ export const AuthShell = ({ title, subtitle, children, footer, sideTitle, sideCo
           </Link>
         </div>
 
-        <div className="w-full max-w-md">
+        <motion.div
+          initial={{ opacity: 0, y: 16, filter: "blur(6px)" }}
+          animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+          transition={{ duration: 0.6, ease: AWWWARDS_EASE }}
+          className="w-full max-w-md"
+        >
           <div className="mb-8 flex items-center gap-3 lg:hidden">
             <span className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl bg-slate-950">
               <img src={Logo} alt="" className="h-full w-full object-cover" />
@@ -106,7 +114,7 @@ export const AuthShell = ({ title, subtitle, children, footer, sideTitle, sideCo
           <p className="mt-8 flex items-center justify-center gap-2 text-center text-xs text-slate-500 dark:text-slate-500">
             <ShieldCheck className="h-3.5 w-3.5" /> Video stays private in your browser; reports sync securely.
           </p>
-        </div>
+        </motion.div>
       </main>
     </div>
   </div>

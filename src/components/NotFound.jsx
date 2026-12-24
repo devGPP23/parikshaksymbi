@@ -1,13 +1,12 @@
 import { useNavigate } from "react-router-dom";
 import { Compass, Home } from "lucide-react";
-import Navbar, { AppFooter } from "./layout/Navbar";
+import { AppFooter } from "./layout/Navbar";
 
 const NotFound = () => {
   const navigate = useNavigate();
 
   return (
     <div className="page page-glow">
-      <Navbar userRole="student" />
       <main className="container-page flex min-h-[70vh] flex-col items-center justify-center py-20 text-center">
         <div className="rounded-3xl bg-teal-50 p-5 text-teal-700 dark:bg-teal-500/10 dark:text-teal-300">
           <Compass className="h-10 w-10" />

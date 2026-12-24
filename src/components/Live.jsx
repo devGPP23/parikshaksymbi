@@ -14,7 +14,7 @@ import {
   Smile,
   Sparkles,
 } from "lucide-react";
-import Navbar, { AppFooter } from "./layout/Navbar";
+import { AppFooter } from "./layout/Navbar";
 import { getQuickTip } from "../services/ai";
 import { PageHeader, ProgressBar, ScoreRing, StatusPill, cn } from "./ui/Primitives";
 
@@ -26,7 +26,7 @@ const getEmotionIcon = (label) => {
   return <Meh className="h-6 w-6 text-slate-500 dark:text-slate-400" />;
 };
 
-const Live = ({ userRole }) => {
+const Live = () => {
   const [score, setScore] = useState(50);
   const [isModelLoaded, setIsModelLoaded] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
@@ -295,7 +295,6 @@ const Live = ({ userRole }) => {
 
   return (
     <div className="page page-glow">
-      <Navbar userRole={userRole} />
       <main className="container-page pb-16">
         <PageHeader
           eyebrow="Live monitor"

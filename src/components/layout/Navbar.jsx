@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
+import { AnimatePresence, motion } from "motion/react";
 import { ArrowUpRight, LogIn, Menu, UserRound, X } from "lucide-react";
 import { useFirebase } from "../../context/Firebase";
 import { ThemeToggle, cn } from "../ui/Primitives";
+import { AWWWARDS_EASE } from "../ui/MotionPrimitives";
 import Logo from "../../pictures/Logo2.png";
 
 const Brand = ({ demoMode, overHero }) => (
@@ -60,6 +62,8 @@ const Avatar = ({ user }) => {
   );
 };
 
+const NAV_SPRING = { type: "spring", stiffness: 400, damping: 32 };
+
 const Navbar = ({ userRole, floating = false }) => {
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -88,9 +92,12 @@ const Navbar = ({ userRole, floating = false }) => {
   );
 
   return (
-    <header
+    <motion.header
+      initial={{ opacity: 0, y: -14 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.6, ease: AWWWARDS_EASE }}
       className={cn(
-        "z-50 w-full transition-all duration-300 print:hidden",
+        "z-50 w-full transition-colors duration-300 print:hidden",
         floating ? "fixed inset-x-0 top-0" : "sticky top-0",
         overHero ? "bg-transparent py-5" : "py-3"
       )}
@@ -107,7 +114,7 @@ const Navbar = ({ userRole, floating = false }) => {
           <Brand demoMode={demoMode} overHero={overHero} />
         </div>
 
-        {/* Signature floating frosted glass pill navigation */}
+        {/* Floating frosted glass pill nav with shared-layout spring glider */}
         <nav
           aria-label="Primary"
           className={cn(
@@ -117,50 +124,62 @@ const Navbar = ({ userRole, floating = false }) => {
               : "border border-slate-200/85 bg-white/85 shadow-[0_8px_28px_rgba(15,23,42,0.08)] backdrop-blur-2xl dark:border-white/12 dark:bg-slate-900/80 dark:shadow-[0_10px_36px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.08)]"
           )}
         >
-          {links.map((link) => (
-            <NavLink
-              key={link.to}
-              to={link.to}
-              end={link.to === "/"}
-              onClick={() => setOpen(false)}
-              className={({ isActive }) =>
-                cn(
-                  "relative whitespace-nowrap rounded-full px-4 py-1.5 text-[13px] font-medium transition-all duration-200",
+          {links.map((link) => {
+            const isActive = link.to === "/" ? pathname === "/" : pathname.startsWith(link.to);
+            return (
+              <NavLink
+                key={link.to}
+                to={link.to}
+                end={link.to === "/"}
+                onClick={() => setOpen(false)}
+                className={cn(
+                  "relative whitespace-nowrap rounded-full px-4 py-1.5 text-[13px] font-medium transition-colors duration-200",
                   overHero
                     ? isActive
-                      ? "bg-white/[0.14] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]"
-                      : "text-white/75 hover:bg-white/[0.08] hover:text-white"
+                      ? "text-white"
+                      : "text-white/75 hover:text-white"
                     : isActive
-                      ? "bg-slate-900 text-white shadow-sm dark:bg-white/[0.14] dark:text-white"
-                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/[0.08] dark:hover:text-white"
-                )
-              }
-            >
-              {({ isActive }) => (
-                <>
-                  {isActive ? (
-                    <span
+                      ? "text-white dark:text-white"
+                      : "text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+                )}
+              >
+                {isActive ? (
+                  <>
+                    <motion.span
+                      layoutId="parikshak-nav-pill"
+                      transition={NAV_SPRING}
+                      aria-hidden="true"
+                      className={cn(
+                        "pointer-events-none absolute inset-0 rounded-full",
+                        overHero
+                          ? "bg-white/[0.15] shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]"
+                          : "bg-slate-900 shadow-sm dark:bg-white/[0.14]"
+                      )}
+                    />
+                    <motion.span
+                      layoutId="parikshak-nav-beam"
+                      transition={NAV_SPRING}
                       aria-hidden="true"
                       className={cn(
                         "pointer-events-none absolute -top-[7px] left-1/2 h-[3px] w-7 -translate-x-1/2 rounded-full",
                         overHero
-                          ? "bg-white shadow-[0_0_12px_rgba(255,255,255,0.95)]"
-                          : "bg-teal-600 shadow-[0_0_10px_rgba(20,184,166,0.65)] dark:bg-amber-300 dark:shadow-[0_0_12px_rgba(252,211,77,0.85)]"
+                          ? "bg-white shadow-[0_0_14px_rgba(255,255,255,0.95)]"
+                          : "bg-teal-500 shadow-[0_0_10px_rgba(20,184,166,0.75)] dark:bg-amber-300 dark:shadow-[0_0_14px_rgba(252,211,77,0.9)]"
                       )}
                     />
-                  ) : null}
-                  {link.label}
-                </>
-              )}
-            </NavLink>
-          ))}
+                  </>
+                ) : null}
+                <span className="relative z-10">{link.label}</span>
+              </NavLink>
+            );
+          })}
 
           <NavLink
             to="/textanalysis"
             onClick={() => setOpen(false)}
             className={({ isActive }) =>
               cn(
-                "ml-1 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-1.5 text-[13px] font-semibold transition-all duration-200",
+                "group ml-1 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-1.5 text-[13px] font-semibold transition-all duration-200",
                 overHero
                   ? isActive
                     ? "border border-white/40 bg-white text-slate-950"
@@ -172,7 +191,7 @@ const Navbar = ({ userRole, floating = false }) => {
             }
           >
             Analyse Lecture
-            <ArrowUpRight className="h-3.5 w-3.5" />
+            <ArrowUpRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
           </NavLink>
         </nav>
 
@@ -230,58 +249,66 @@ const Navbar = ({ userRole, floating = false }) => {
         </div>
       </div>
 
-      {open ? (
-        <div className="container-page mt-3 lg:hidden">
-          <div className="rounded-3xl border border-slate-200/80 bg-white/95 p-4 shadow-2xl backdrop-blur-2xl dark:border-white/12 dark:bg-slate-950/95">
-            <div className="flex flex-col gap-1">
-              {[...links, { to: "/textanalysis", label: "Analyse Lecture" }].map((link) => (
-                <NavLink
-                  key={link.to}
-                  to={link.to}
-                  end={link.to === "/"}
-                  onClick={() => setOpen(false)}
-                  className={({ isActive }) =>
-                    cn(
-                      "rounded-xl px-4 py-2.5 text-sm font-medium transition",
-                      isActive
-                        ? "bg-slate-900 text-white dark:bg-white/12 dark:text-white"
-                        : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/[0.06]"
-                    )
-                  }
-                >
-                  {link.label}
-                </NavLink>
-              ))}
+      <AnimatePresence>
+        {open ? (
+          <motion.div
+            initial={{ opacity: 0, y: -12, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -10, scale: 0.98 }}
+            transition={{ duration: 0.22, ease: AWWWARDS_EASE }}
+            className="container-page mt-3 lg:hidden"
+          >
+            <div className="rounded-3xl border border-slate-200/80 bg-white/95 p-4 shadow-2xl backdrop-blur-2xl dark:border-white/12 dark:bg-slate-950/95">
+              <div className="flex flex-col gap-1">
+                {[...links, { to: "/textanalysis", label: "Analyse Lecture" }].map((link) => (
+                  <NavLink
+                    key={link.to}
+                    to={link.to}
+                    end={link.to === "/"}
+                    onClick={() => setOpen(false)}
+                    className={({ isActive }) =>
+                      cn(
+                        "rounded-xl px-4 py-2.5 text-sm font-medium transition",
+                        isActive
+                          ? "bg-slate-900 text-white dark:bg-white/12 dark:text-white"
+                          : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/[0.06]"
+                      )
+                    }
+                  >
+                    {link.label}
+                  </NavLink>
+                ))}
+              </div>
+              <div className="mt-3 border-t border-slate-200 pt-3 dark:border-white/10">
+                {isUserLoggedIn ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      navigate("/profile");
+                    }}
+                    className="btn btn-secondary w-full"
+                  >
+                    <Avatar user={currentUser} /> My account
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      navigate("/login");
+                    }}
+                    className="btn btn-primary w-full"
+                  >
+                    <LogIn className="h-4 w-4" /> Sign in
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="mt-3 border-t border-slate-200 pt-3 dark:border-white/10">
-              {isUserLoggedIn ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpen(false);
-                    navigate("/profile");
-                  }}
-                  className="btn btn-secondary w-full"
-                >
-                  <Avatar user={currentUser} /> My account
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpen(false);
-                    navigate("/login");
-                  }}
-                  className="btn btn-primary w-full"
-                >
-                  <LogIn className="h-4 w-4" /> Sign in
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      ) : null}
-    </header>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+    </motion.header>
   );
 };
 

@@ -18,6 +18,7 @@ export default defineConfig({
       output: {
         manualChunks: {
           react: ['react', 'react-dom', 'react-router-dom'],
+          motion: ['motion/react'],
           firebase: ['firebase/app', 'firebase/auth', 'firebase/firestore'],
           mediapipe: ['@mediapipe/tasks-vision'],
         },

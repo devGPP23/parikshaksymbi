@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { useFirebase } from "./context/Firebase";
+import Navbar from "./components/layout/Navbar";
+import { ScrollProgressBar } from "./components/ui/MotionPrimitives";
 import Home from "./components/Home";
 import Login from "./components/Login";
 import Register from "./components/Register";
@@ -28,9 +31,22 @@ const ScrollToTop = () => {
   return null;
 };
 
+const PageFade = ({ children, padTop = true }) => (
+  <motion.div
+    initial={{ opacity: 0, y: 8 }}
+    animate={{ opacity: 1, y: 0 }}
+    exit={{ opacity: 0, y: -4 }}
+    transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+    className={padTop ? "pt-14 sm:pt-16" : undefined}
+  >
+    {children}
+  </motion.div>
+);
+
 function App() {
   const [userRole, setUserRole] = useState(readRole);
   const { currentUser, backendMode } = useFirebase();
+  const location = useLocation();
 
   const updateRole = (newRole) => {
     const role = VALID_ROLES.includes(newRole) ? newRole : "student";
@@ -46,35 +62,68 @@ function App() {
     return () => window.removeEventListener("parikshak:role", handler);
   }, []);
 
-
-
   const effectiveRole =
     backendMode && currentUser?.role && VALID_ROLES.includes(currentUser.role)
       ? currentUser.role
       : userRole;
 
+  const isAuthPage = location.pathname === "/login" || location.pathname === "/signup";
+  const isHomePage = location.pathname === "/";
+
   return (
-    <>
+    <MotionConfig reducedMotion="user">
       <ScrollToTop />
-      <Routes>
-        <Route path="/" element={<Home userRole={effectiveRole} />} />
-        <Route path="/login" element={<Login setUserRole={updateRole} />} />
-        <Route path="/signup" element={<Register setUserRole={updateRole} />} />
-        <Route path="/dashboard" element={<Dashboard userRole={effectiveRole} />} />
-        <Route
-          path="/reports/:teacherId/:reportId"
-          element={<ReportDetail userRole={effectiveRole} />}
-        />
-        <Route path="/textanalysis" element={<Upload userRole={effectiveRole} />} />
-        <Route path="/upload" element={<Upload userRole={effectiveRole} />} />
-        <Route path="/insights" element={<Insights userRole={effectiveRole} />} />
-        <Route path="/feedback" element={<Feedback userRole={effectiveRole} />} />
-        <Route path="/live" element={<Live userRole={effectiveRole} />} />
-        <Route path="/audio" element={<Navigate to="/textanalysis" replace />} />
-        <Route path="/profile" element={<Profile userRole={effectiveRole} />} />
-        <Route path="*" element={<NotFound />} />
-      </Routes>
-    </>
+      {!isAuthPage ? <ScrollProgressBar /> : null}
+      {!isAuthPage ? <Navbar userRole={effectiveRole} floating /> : null}
+      <AnimatePresence mode="wait">
+        <Routes location={location} key={location.pathname}>
+          <Route
+            path="/"
+            element={
+              <PageFade padTop={false}>
+                <Home userRole={effectiveRole} />
+              </PageFade>
+            }
+          />
+          <Route
+            path="/login"
+            element={
+              <PageFade padTop={false}>
+                <Login setUserRole={updateRole} />
+              </PageFade>
+            }
+          />
+          <Route
+            path="/signup"
+            element={
+              <PageFade padTop={false}>
+                <Register setUserRole={updateRole} />
+              </PageFade>
+            }
+          />
+          <Route path="/dashboard" element={<PageFade><Dashboard userRole={effectiveRole} /></PageFade>} />
+          <Route
+            path="/reports/:teacherId/:reportId"
+            element={<PageFade><ReportDetail userRole={effectiveRole} /></PageFade>}
+          />
+          <Route path="/textanalysis" element={<PageFade><Upload userRole={effectiveRole} /></PageFade>} />
+          <Route path="/upload" element={<PageFade><Upload userRole={effectiveRole} /></PageFade>} />
+          <Route path="/insights" element={<PageFade><Insights userRole={effectiveRole} /></PageFade>} />
+          <Route path="/feedback" element={<PageFade><Feedback userRole={effectiveRole} /></PageFade>} />
+          <Route path="/live" element={<PageFade><Live userRole={effectiveRole} /></PageFade>} />
+          <Route path="/audio" element={<Navigate to="/textanalysis" replace />} />
+          <Route path="/profile" element={<PageFade><Profile userRole={effectiveRole} /></PageFade>} />
+          <Route
+            path="*"
+            element={
+              <PageFade padTop={!isHomePage}>
+                <NotFound />
+              </PageFade>
+            }
+          />
+        </Routes>
+      </AnimatePresence>
+    </MotionConfig>
   );
 }
 

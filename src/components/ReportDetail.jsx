@@ -25,7 +25,7 @@ import {
   Trash2,
   Wand2,
 } from "lucide-react";
-import Navbar, { AppFooter } from "./layout/Navbar";
+import { AppFooter } from "./layout/Navbar";
 import AudioSignalPanel from "./AudioSignalPanel";
 import VoiceCoach from "./VoiceCoach";
 import { useFirebase } from "../context/Firebase";
@@ -271,7 +271,6 @@ const ReportDetail = ({ userRole }) => {
   if (loading) {
     return (
       <div className="page page-glow">
-        <Navbar userRole={userRole} />
         <main className="container-page flex min-h-[60vh] items-center justify-center">
           <span className="flex items-center gap-3 text-sm text-slate-500 dark:text-slate-400">
             <Spinner className="h-5 w-5" /> Loading report…
@@ -285,7 +284,6 @@ const ReportDetail = ({ userRole }) => {
   if (!report) {
     return (
       <div className="page page-glow">
-        <Navbar userRole={userRole} />
         <main className="container-page py-16">
           <EmptyState
             icon={GraduationCap}
@@ -407,7 +405,6 @@ const ReportDetail = ({ userRole }) => {
 
   return (
     <div className="page page-glow">
-      <Navbar userRole={userRole} />
       <main className="container-page pb-16">
         <div className="flex flex-wrap items-center justify-between gap-3 pt-8 print:hidden">
           <button

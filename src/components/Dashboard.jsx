@@ -12,7 +12,7 @@ import {
   TrendingUp,
   Users,
 } from "lucide-react";
-import Navbar, { AppFooter } from "./layout/Navbar";
+import { AppFooter } from "./layout/Navbar";
 import { useFirebase } from "../context/Firebase";
 import { getMyReports, getStats } from "../services/db";
 import { coachApi, isBackendEnabled } from "../lib/api";
@@ -29,7 +29,7 @@ import {
 
 const formatScore = (value) => (Number(value) ? Number(value).toFixed(1) : "—");
 
-const Dashboard = ({ userRole }) => {
+const Dashboard = () => {
   const navigate = useNavigate();
   const { isUserLoggedIn } = useFirebase();
   const [stats, setStats] = useState(null);
@@ -105,7 +105,6 @@ const Dashboard = ({ userRole }) => {
 
   return (
     <div className="page page-glow">
-      <Navbar userRole={userRole} />
       <main className="container-page pb-16">
         <PageHeader
           eyebrow="Dashboard"

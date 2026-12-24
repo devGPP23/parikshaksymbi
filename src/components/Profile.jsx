@@ -16,7 +16,7 @@ import {
   Sun,
   UserRound,
 } from "lucide-react";
-import Navbar, { AppFooter } from "./layout/Navbar";
+import { AppFooter } from "./layout/Navbar";
 import { useFirebase } from "../context/Firebase";
 import { useTheme } from "../context/ThemeContext";
 import { PageHeader, Spinner, StatusPill, cn } from "./ui/Primitives";
@@ -146,7 +146,6 @@ const Profile = ({ userRole }) => {
 
   return (
     <div className="page page-glow">
-      <Navbar userRole={userRole} />
       <main className="container-page pb-16">
         <PageHeader
           eyebrow="Account"

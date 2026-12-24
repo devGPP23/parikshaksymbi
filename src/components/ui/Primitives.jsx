@@ -1,4 +1,5 @@
 import { Moon, Sun } from "lucide-react";
+import { motion } from "motion/react";
 import { useTheme } from "../../context/ThemeContext";
 
 export const cn = (...classes) => classes.filter(Boolean).join(" ");
@@ -45,7 +46,12 @@ export const Spinner = ({ className = "h-4 w-4" }) => (
 );
 
 export const PageHeader = ({ eyebrow, title, description, actions, children }) => (
-  <div className="flex flex-col gap-6 pb-8 pt-10 sm:pt-12 lg:flex-row lg:items-end lg:justify-between">
+  <motion.div
+    initial={{ opacity: 0, y: 14, filter: "blur(6px)" }}
+    animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+    transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+    className="flex flex-col gap-6 pb-8 pt-10 sm:pt-12 lg:flex-row lg:items-end lg:justify-between"
+  >
     <div className="max-w-2xl">
       {eyebrow ? <span className="eyebrow">{eyebrow}</span> : null}
       <h1 className="font-editorial mt-4 text-4xl font-normal leading-[1.08] tracking-tight text-slate-900 sm:text-5xl dark:text-white">
@@ -59,7 +65,7 @@ export const PageHeader = ({ eyebrow, title, description, actions, children }) =
       {children}
     </div>
     {actions ? <div className="flex flex-wrap items-center gap-3">{actions}</div> : null}
-  </div>
+  </motion.div>
 );
 
 export const ScoreRing = ({
@@ -91,15 +97,19 @@ export const ScoreRing = ({
             strokeWidth={stroke}
             className="stroke-slate-200 dark:stroke-slate-800"
           />
-          <circle
+          <motion.circle
             cx={size / 2}
             cy={size / 2}
             r={radius}
             fill="none"
             strokeWidth={stroke}
             strokeLinecap="round"
-            strokeDasharray={`${dash} ${circumference - dash}`}
-            className={cn("transition-all duration-700", tone)}
+            strokeDasharray={circumference}
+            initial={{ strokeDashoffset: circumference }}
+            whileInView={{ strokeDashoffset: circumference - dash }}
+            viewport={{ once: true, amount: 0.3 }}
+            transition={{ duration: 1.05, ease: [0.16, 1, 0.3, 1] }}
+            className={tone}
           />
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
