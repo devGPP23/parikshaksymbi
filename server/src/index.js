@@ -21,7 +21,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isProd = process.env.NODE_ENV === "production";
 const PORT = Number(process.env.PORT) || 4000;
 
-const allowedOrigins = (process.env.CORS_ORIGIN || "http://localhost:5173,http://127.0.0.1:5173")
+const allowedOrigins = (
+  process.env.CORS_ORIGIN || (isProd ? "" : "http://localhost:5173,http://127.0.0.1:5173")
+)
   .split(",")
   .map((origin) => origin.trim())
   .filter(Boolean);
@@ -45,6 +47,7 @@ app.use(
               "'self'",
               "'unsafe-inline'",
               "'wasm-unsafe-eval'",
+              "blob:",
               "https://cdn.jsdelivr.net",
             ],
             styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
